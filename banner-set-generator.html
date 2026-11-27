@@ -815,7 +815,7 @@ async function detectFaces(rec) {
 */
 let project = null;
 function newProject() {
-  return { app: APP.fileTag, version: 1, name: 'Projekt', mode: 'distribute', modeChosen: false, formats: clone(templates), assets: {}, imageOrder: [], logoId: null, sets: [], stash: {} };
+  return { app: APP.fileTag, version: 1, name: 'Projekt', mode: 'distribute', modeChosen: false, formats: clone(templates), assets: {}, imageOrder: [], extraImages: [], logoId: null, sets: [], stash: {} };
 }
 const fmtById = (id) => project.formats.find((f) => f.id === id);
 const activeFormats = () => project.formats.filter((f) => f.enabled);
@@ -1463,18 +1463,23 @@ function openMenu(anchor, items) {
   setTimeout(() => document.addEventListener('pointerdown', menuOutside, true), 0);
 }
 function menuOutside(e) { const m = $('#menu'); if (m && !m.contains(e.target)) closeMenu(); }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#menu')) { e.stopPropagation(); closeMenu(); } }, true);
 function closeMenu() { const m = $('#menu'); if (m) m.remove(); document.removeEventListener('pointerdown', menuOutside, true); }
 function openProjectMenu(anchor) {
   const items = [{ label: 'Neues Projekt', icon: 'file', action: () => newProjectAction() }];
   if (typeof saveProjectFile === 'function') {
-    items.push({ label: 'Projekt öffnen …', icon: 'folder', key: 'Strg+O', action: () => $('#fileProject').click() });
+    items.push({ label: 'Projekt öffnen …', icon: 'folder', key: 'Strg+O', action: () => openProjectDialog() });
+    items.push('-');
     items.push({ label: 'Projekt speichern', icon: 'save', key: 'Strg+S', disabled: !imageIds().length, action: () => saveProjectFile() });
+    items.push({ label: 'Speichern unter …', icon: 'save', key: 'Strg+Umschalt+S', disabled: !imageIds().length, action: () => saveProjectFile(true) });
   }
   openMenu(anchor, items);
 }
 async function newProjectAction() {
   if (History.dirty && imageIds().length && !(await confirmDialog('Neues Projekt beginnen? Nicht gespeicherte Änderungen gehen verloren.', 'Neues Projekt'))) return;
-  project = newProject(); History.reset(); assetStore.clear();
+  project = newProject(); History.reset(); assetStore.clear(); tileCache.clear(); miniCache.clear();
+  if (typeof AutoSave !== 'undefined') { AutoSave.clear(); projectHandle = null; }
+  Editor.selId = null; Editor.crop = false;
   UI.show('empty');
 }
 
@@ -1594,6 +1599,7 @@ function renderEmpty() {
   const root = $('#emptyState'); root.innerHTML = '';
   const hasLogo = !!project.logoId;
   root.append(h('div', { class: 'empty-inner' },
+    typeof restoreCard === 'function' ? restoreCard() : null,
     h('h1', null, 'Banner-Set erstellen'),
     h('p', null, 'Bilder und Logo hineinziehen – alle Formate werden automatisch erstellt. Danach bei Bedarf nachjustieren und mit einem Klick exportieren.'),
     h('div', { class: 'drops' },
@@ -1841,8 +1847,8 @@ async function quickExportOne(set, f) {
 }
 
 /* ---------- Format-Verwaltung ---------- */
-function openFormatsDialog() {
-  let list = clone(templates);
+function openFormatsDialog(initial) {
+  let list = clone(initial || templates);
   const body = h('div');
   let dragIdx = -1;
   const errBox = h('div', { class: 'note warn', hidden: true, style: { marginTop: '8px' } });
@@ -2765,29 +2771,51 @@ function replaceAssetOf(L, id) {
   });
   toast('Bild ausgetauscht – Position, Größe und Ausschnitt bleiben erhalten.');
 }
+/** Lädt eine Datei als zusätzliches Bild (z. B. zum Austauschen) und liefert die Asset-ID. */
+async function loadExtraAsset(file) {
+  const rec = await decodeAsset(file, { name: file.name, role: isSvgFile(file) ? 'logo' : 'image' });
+  await detectFaces(rec);
+  assetStore.set(rec.id, rec);
+  History.change(() => {
+    project.assets[rec.id] = { id: rec.id, role: rec.role, name: rec.name, mime: rec.mime, w: rec.w, h: rec.h, focus: null };
+    if (rec.role === 'image') {
+      // Im Modus „Set pro Bild“ soll ein Austauschbild kein neues Set erzeugen.
+      if (project.mode === 'perImage') project.extraImages = (project.extraImages || []).concat(rec.id);
+      else project.imageOrder.push(rec.id);
+    }
+  });
+  return rec.id;
+}
 function pickReplaceFile(cb) {
   const inp = $('#fileReplace');
   inp.onchange = async () => {
     const file = inp.files[0]; inp.value = '';
     if (!file) return;
     busy(true, 'Bild wird geladen …');
-    try {
-      const rec = await decodeAsset(file, { name: file.name, role: isSvgFile(file) ? 'logo' : 'image' });
-      await detectFaces(rec);
-      assetStore.set(rec.id, rec);
-      History.change(() => {
-        project.assets[rec.id] = { id: rec.id, role: rec.role, name: rec.name, mime: rec.mime, w: rec.w, h: rec.h, focus: null };
-        if (rec.role === 'image') {
-          // Im Modus „Set pro Bild“ soll ein Austauschbild kein neues Set erzeugen.
-          if (project.mode === 'perImage') project.extraImages = (project.extraImages || []).concat(rec.id);
-          else project.imageOrder.push(rec.id);
-        }
-      });
-      cb(rec.id);
-    } catch (e) { toast(e.message, 'err'); } finally { busy(false); }
+    try { cb(await loadExtraAsset(file)); } catch (e) { toast(e.message, 'err'); } finally { busy(false); }
   };
   inp.click();
 }
+/** Datei aus dem Explorer auf die Arbeitsfläche gezogen: Bild unter dem Mauszeiger
+    bzw. Hauptbild austauschen, Logo-Dateien ersetzen das Logo. */
+Editor.onFileDrop = function (e) {
+  if (!this.wrap.contains(e.target)) return false;
+  const files = Array.from(e.dataTransfer.files || []);
+  const img = files.find((f) => isRasterFile(f) && !/logo/i.test(f.name));
+  if (!img) { importFiles(files, 'auto'); return true; }
+  const r = this.cv.getBoundingClientRect();
+  const p = this.toArt(e.clientX - r.left, e.clientY - r.top);
+  (async () => {
+    busy(true, 'Bild wird geladen …');
+    let id;
+    try { id = await loadExtraAsset(img); } catch (err) { toast(err.message, 'err'); return; } finally { busy(false); }
+    const ab = this.ab;
+    const hit = this.hitLayer(p);
+    const target = hit && hit.type === 'image' ? hit : ab.layers.find((l) => l.role === 'main');
+    if (target) replaceAssetOf(target, id); else addLayer('image', { assetId: id, at: p });
+  })();
+  return true;
+};
 
 /* ---------- Editor: Leiste oben ---------- */
 function renderEditorBar() {
@@ -3017,6 +3045,7 @@ function imageProps(L) {
     h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
       h('button', { class: 'btn sm' + (Editor.crop ? ' on' : ''), title: 'Doppelklick auf das Bild oder Enter', onClick: () => (Editor.crop ? Editor.exitCrop() : Editor.enterCrop()) }, icon('crop'), Editor.crop ? 'Zuschneiden beenden' : 'Zuschneiden'),
       h('button', { class: 'btn sm', title: 'Bild füllt den Rahmen (zentriert)', onClick: () => Editor.change(() => { const r = assetStore.get(L.assetId); const sc = Math.max(L.w / r.w, L.h / r.h); L.content = { x: (L.w - r.w * sc) / 2, y: (L.h - r.h * sc) / 2, w: r.w * sc, h: r.h * sc }; return L; }) }, icon('fit'), 'Füllen'),
+      L.type === 'image' && rec && typeof openFocusDialog === 'function' ? h('button', { class: 'btn sm', title: 'Festlegen, was in allen Formaten sichtbar bleiben soll', onClick: () => openFocusDialog(L.assetId) }, icon('target'), 'Fokuspunkt …') : null,
       L.role === 'main' || L.role === 'logo' ? h('button', { class: 'btn sm', title: 'Position und Ausschnitt wieder automatisch bestimmen', onClick: () => { History.change(() => { L.auto = true; autoLayout(set, ab, f); if (L.role === 'logo' && typeof syncLogoFrom === 'function') syncLogoFrom(set, f, ab); }); toast('Automatik angewendet.'); } }, icon('magic'), 'Automatisch') : null),
     L.role === 'logo' && f.hasLogo && typeof syncLogoSwitch === 'function' ? syncLogoSwitch(set) : null);
   return s;
@@ -3493,7 +3522,8 @@ function mapLogoLayer(src, f, dst, g) {
 }
 function mapGradientLayer(sg, srcLogo, f, dg, dstLogo, g, tb) {
   dg.kind = sg.kind; dg.stops = clone(sg.stops); dg.smooth = sg.smooth; dg.opacity = sg.opacity; dg.visible = sg.visible;
-  if (sg.auto) { dg.auto = true; placeGradient(dg, g, tb); dg.visible = sg.visible && dg.visible; return; }
+  // Automatischer Verlauf: jedes Format prüft seinen eigenen Hintergrund
+  if (sg.auto) { dg.auto = true; placeGradient(dg, g, tb); return; }
   const s = dstLogo.w / Math.max(1e-6, srcLogo.w);
   const map = (p) => ({ x: dstLogo.x + (p.x - srcLogo.x) * s, y: dstLogo.y + (p.y - srcLogo.y) * s });
   dg.p1 = map(sg.p1); dg.p2 = map(sg.p2); dg.rx = sg.rx * s; dg.ry = sg.ry * s;
@@ -3510,6 +3540,362 @@ function syncLogoSwitch(set) {
     h('i'), h('span', { class: 'small' }, `Auf alle Logo-Formate übertragen (${others.join(', ')})`));
 }
 
+/* ======================= 15  Einstellungen ======================= */
+function openSettingsDialog() {
+  const s = clone(settings);
+  const body = h('div', { class: 'settings-grid' });
+  const num = (obj, key, opts = {}) => h('input', { class: 'inp', type: 'number', step: opts.step || 1, min: opts.min, max: opts.max, value: obj[key], style: { width: '100%' }, onInput: (e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { obj[key] = v; preview(); } } });
+  const chk = (obj, key, label) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!obj[key], onChange: (e) => { obj[key] = e.target.checked; preview(); } }), label);
+  const field = (label, ctrl, help) => h('div', { class: 'field' }, h('label', null, label), ctrl, help ? h('div', { class: 'help' }, help) : null);
+  const prevEl = h('div', { class: 'note info', style: { marginBottom: '6px' } });
+  function preview() {
+    const fs = (project.formats.filter((f) => f.hasLogo).length ? project.formats.filter((f) => f.hasLogo) : project.formats).slice(0, 2);
+    prevEl.innerHTML = '';
+    prevEl.append(icon('info'), h('div', null, ...fs.map((f) => {
+      const m = s.logo.marginUnit === '%' ? (f.width * s.logo.margin) / 100 : s.logo.margin;
+      const mw = (f.width * s.logo.maxWidthPct) / 100, mh = (f.height * s.logo.maxHeightPct) / 100;
+      return h('div', null, h('b', null, `${f.name} (${f.width} × ${f.height}): `), `Abstand ${Math.round(m)} px · Querformat-Logo max. ${Math.round(mw)} × ${Math.round(mh)} px · quadratisch/hoch max. ${Math.round((mw * s.logo.smallFactor) / 100)} × ${Math.round((mh * s.logo.smallFactor) / 100)} px`);
+    })));
+  }
+  const unit = h('select', { class: 'inp', onChange: (e) => { s.logo.marginUnit = e.target.value; preview(); } }, h('option', { value: '%' }, '% der Formatbreite'), h('option', { value: 'px' }, 'Pixel (in allen Formaten gleich)'));
+  unit.value = s.logo.marginUnit;
+  const color = h('input', { type: 'color', value: s.gradient.color, onInput: (e) => (s.gradient.color = e.target.value) });
+  body.append(
+    h('h4', null, 'Logo'),
+    h('div', { class: 'field-row' }, field('Abstand oben/links', num(s.logo, 'margin', { step: 0.5, min: 0 })), field('Einheit', unit)),
+    h('div', { class: 'field-row' },
+      field('Max. Breite Querformat-Logo (%)', num(s.logo, 'maxWidthPct', { step: 0.5, min: 1, max: 100 }), 'Prozent der Formatbreite'),
+      field('Max. Höhe (%)', num(s.logo, 'maxHeightPct', { step: 0.5, min: 1, max: 100 }), 'Prozent der Formathöhe')),
+    h('div', { class: 'field-row' },
+      field('Querformat ab Seitenverhältnis', num(s.logo, 'landscapeFrom', { step: 0.05, min: 1 }), 'z. B. 1,2 = Logo ist 20 % breiter als hoch'),
+      field('Quadratische/hochformatige Logos (%)', num(s.logo, 'smallFactor', { step: 5, min: 5, max: 100 }), 'Anteil von Max. Breite und Max. Höhe')),
+    prevEl,
+    h('h4', null, 'Lesbarkeit hinter dem Logo'),
+    chk(s.readability, 'enabled', 'Verlauf automatisch setzen, wenn der Hintergrund unruhig oder kontrastarm ist'),
+    h('div', { class: 'field-row', style: { marginTop: '10px' } },
+      field('Mindestkontrast (: 1)', num(s.readability, 'minContrast', { step: 0.1, min: 1, max: 21 }), '3 : 1 entspricht der WCAG-Empfehlung für Grafiken'),
+      field('Max. Unruhe (%)', num(s.readability, 'maxBusy', { step: 1, min: 0, max: 100 }), 'Niedriger = empfindlicher')),
+    h('h4', null, 'Verlauf (Standard)'),
+    chk(s.gradient, 'autoColor', 'Farbe automatisch: Schwarz bei hellem Logo, Weiß bei dunklem Logo'),
+    h('div', { class: 'field-row three', style: { marginTop: '10px' } },
+      field('Farbe (wenn nicht automatisch)', color),
+      field('Deckkraft Start (%)', num(s.gradient, 'alpha1', { min: 0, max: 100 })),
+      field('Deckkraft Ende (%)', num(s.gradient, 'alpha2', { min: 0, max: 100 }))),
+    chk(s.gradient, 'smooth', 'Weicher Übergang'),
+    h('h4', null, 'Editor & Hinweise'),
+    h('div', { class: 'field-row three' },
+      field('Einrasten', chk(s.editor, 'snap', 'eingeschaltet')),
+      field('Einrast-Abstand (Bildschirm-px)', num(s.editor, 'snapPx', { min: 1, max: 30 })),
+      field('Hochskalier-Toleranz (%)', num(s, 'upscaleTolerance', { min: 0, max: 100 }), 'Ab wann gewarnt wird')),
+    h('h4', null, 'Export'),
+    h('div', { class: 'field-row' },
+      field('Hintergrund bei JPEG', h('input', { type: 'color', value: s.export.jpegBg, onInput: (e) => (s.export.jpegBg = e.target.value) }), 'für transparente Bereiche'),
+      field('Dateiname, Format, Qualität', h('span', { class: 'small muted' }, 'werden im Export-Dialog eingestellt und gemerkt'))),
+  );
+  preview();
+  const m = modal({
+    title: 'Einstellungen', wide: true, body,
+    foot: [
+      h('button', { class: 'btn ghost', onClick: async () => { if (await confirmDialog('Alle Einstellungen auf die Standardwerte zurücksetzen?', 'Zurücksetzen')) { settings = clone(DEFAULT_SETTINGS); saveSettings(); m.close(); History.change(() => relayoutAll(false)); toast('Standardwerte wiederhergestellt.'); } } }, 'Standardwerte'),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn', onClick: () => m.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onClick: () => {
+        settings = mergeDeep(clone(DEFAULT_SETTINGS), s); saveSettings(); m.close();
+        if (project.sets.length) History.change(() => relayoutAll(false));
+        toast('Einstellungen gespeichert. Automatisch gesetzte Ebenen wurden aktualisiert.');
+      } }, 'Speichern'),
+    ],
+  });
+}
+
+/* ======================= 16  Projekt speichern / öffnen ======================= */
+let projectHandle = null;
+function usedAssetIds() {
+  const ids = new Set(project.imageOrder);
+  if (project.logoId) ids.add(project.logoId);
+  for (const id of project.extraImages || []) ids.add(id);
+  const scan = (sets) => { for (const s of sets || []) for (const ab of Object.values(s.artboards)) for (const L of ab.layers) if (L.assetId) ids.add(L.assetId); };
+  scan(project.sets);
+  for (const k of Object.keys(project.stash || {})) scan(project.stash[k]);
+  return [...ids].filter((id) => assetStore.has(id));
+}
+async function buildProjectBlob() {
+  const assets = {};
+  for (const id of usedAssetIds()) {
+    const rec = assetStore.get(id);
+    assets[id] = { name: rec.name, mime: rec.mime, role: rec.role, data: await blobToDataURL(rec.blob) };
+  }
+  const json = JSON.stringify({ app: APP.fileTag, version: 1, appVersion: APP.version, savedAt: new Date().toISOString(), project, assets });
+  return new Blob([json], { type: 'application/json' });
+}
+async function saveProjectFile(saveAs = false) {
+  if (!imageIds().length) { toast('Nichts zu speichern.', 'warn'); return; }
+  const name = (cleanName(project.name) || 'Projekt') + '.banner.json';
+  let handle = saveAs ? null : projectHandle;
+  if (!handle && typeof window.showSaveFilePicker === 'function') {
+    try { handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Banner-Projekt', accept: { 'application/json': ['.json'] } }] }); }
+    catch (e) { if (e.name === 'AbortError') return; handle = null; }
+  }
+  busy(true, 'Projekt wird gespeichert …');
+  try {
+    const blob = await buildProjectBlob();
+    if (handle) {
+      try {
+        const w = await handle.createWritable(); await w.write(blob); await w.close();
+        projectHandle = handle; History.dirty = false;
+        toast(`Projekt gespeichert: ${handle.name} (${fmtBytes(blob.size)})`); return;
+      } catch (e) { projectHandle = null; }
+    }
+    downloadBlob(blob, name); History.dirty = false;
+    toast(`Projekt gespeichert als Download: ${name} (${fmtBytes(blob.size)})`);
+  } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, 'err'); } finally { busy(false); }
+}
+async function openProjectDialog() {
+  if (typeof window.showOpenFilePicker === 'function') {
+    try {
+      const [hd] = await window.showOpenFilePicker({ types: [{ description: 'Banner-Projekt', accept: { 'application/json': ['.json'] } }] });
+      await openJsonFile(await hd.getFile(), hd); return;
+    } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  $('#fileProject').click();
+}
+function dataURLToBlobSync(url) {
+  const i = url.indexOf(',');
+  const head = url.slice(0, i), body = url.slice(i + 1);
+  const mime = (/^data:([^;,]+)/.exec(head) || [])[1] || 'application/octet-stream';
+  if (!/;base64/i.test(head)) return new Blob([decodeURIComponent(body)], { type: mime });
+  const bin = atob(body); const u8 = new Uint8Array(bin.length);
+  for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+  return new Blob([u8], { type: mime });
+}
+function normalizeProject(p) {
+  const n = Object.assign(newProject(), p);
+  n.formats = normalizeFormats(p.formats) || clone(templates);
+  n.assets = p.assets && typeof p.assets === 'object' ? p.assets : {};
+  n.imageOrder = (p.imageOrder || []).filter((id) => assetStore.has(id));
+  n.extraImages = (p.extraImages || []).filter((id) => assetStore.has(id));
+  n.logoId = p.logoId && assetStore.has(p.logoId) ? p.logoId : null;
+  n.sets = Array.isArray(p.sets) ? p.sets : [];
+  n.stash = p.stash || {};
+  n.mode = p.mode === 'perImage' ? 'perImage' : 'distribute';
+  return n;
+}
+/** Öffnet eine JSON-Datei: Projekt oder Format-Vorlagen (wird am Inhalt erkannt). */
+async function openJsonFile(file, handle) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch (e) { toast('Die Datei ist kein gültiges JSON.', 'err'); return; }
+  if (data && (data.app === APP.formatsTag || (Array.isArray(data.formats) && !data.project))) {
+    const arr = normalizeFormats(data.formats);
+    if (!arr) { toast('Keine gültigen Formate in der Datei.', 'err'); return; }
+    openFormatsDialog(arr);
+    toast(`${arr.length} Formate geladen – mit „Speichern“ übernehmen.`);
+    return;
+  }
+  if (!data || data.app !== APP.fileTag || !data.project) { toast('Das ist keine Projektdatei des Banner-Set-Generators.', 'err'); return; }
+  if (History.dirty && imageIds().length && !(await confirmDialog('Aktuelles Projekt schließen? Nicht gespeicherte Änderungen gehen verloren.', 'Projekt öffnen'))) return;
+  await loadProjectData(data.project, Object.entries(data.assets || {}).map(([id, a]) => ({ id, name: a.name, role: a.role, mime: a.mime, blob: () => dataURLToBlobSync(a.data) })));
+  projectHandle = handle || null;
+  History.dirty = false;
+  toast(`Projekt „${project.name}“ geöffnet.`);
+  if (!formatsEqual(project.formats, templates)) askFormatsMismatch();
+}
+async function loadProjectData(doc, assetList) {
+  busy(true, 'Projekt wird geöffnet …');
+  try {
+    const recs = [];
+    for (const a of assetList) {
+      try {
+        const rec = await decodeAsset(typeof a.blob === 'function' ? a.blob() : a.blob, { id: a.id, name: a.name, role: a.role, mime: a.mime });
+        await detectFaces(rec); recs.push(rec);
+      } catch (e) { toast(`${a.name}: ${e.message}`, 'err'); }
+    }
+    assetStore.clear(); tileCache.clear(); miniCache.clear();
+    for (const r of recs) assetStore.set(r.id, r);
+    project = normalizeProject(doc);
+    ensureStructure();
+    History.reset();
+    UI.setId = null; UI.formatId = null; UI.view = 'overview';
+    Editor.selId = null; Editor.crop = false;
+    UI.refresh();
+  } finally { busy(false); }
+}
+function askFormatsMismatch() {
+  let m;
+  m = modal({
+    title: 'Projekt mit eigenen Formaten',
+    body: [h('p', { style: { marginTop: 0 } }, 'Dieses Projekt wurde mit anderen Formaten gespeichert als deine aktuellen Format-Vorlagen.'),
+      h('p', { class: 'muted small' }, 'Das Projekt behält seine Formate, bis du etwas anderes wählst.')],
+    foot: [
+      h('button', { class: 'btn', title: 'Formate im Projekt durch deine Vorlagen ersetzen', onClick: () => { History.change(() => { project.formats = clone(templates); ensureStructure(); }); m.close(); toast('Deine Format-Vorlagen werden verwendet.'); } }, 'Meine Vorlagen anwenden'),
+      h('button', { class: 'btn', title: 'Die Formate dieses Projekts als deine Vorlagen speichern', onClick: () => { templates = clone(project.formats); saveTemplates(); m.close(); toast('Formate des Projekts als Vorlagen gespeichert.'); } }, 'Als Vorlagen speichern'),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn primary', onClick: () => m.close() }, 'Projektformate behalten'),
+    ],
+  });
+}
+
+/* ======================= 17  Format-Vorlagen als JSON ======================= */
+function exportFormatsJson(list) {
+  const data = { app: APP.formatsTag, version: 1, exportedAt: new Date().toISOString(), formats: normalizeFormats(list) || [] };
+  downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'banner-formate.json');
+  toast('Formate als banner-formate.json exportiert.');
+}
+function importFormatsJson(cb) {
+  const inp = $('#fileFormats');
+  inp.onchange = async () => {
+    const file = inp.files[0]; inp.value = '';
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const arr = normalizeFormats(Array.isArray(data) ? data : data.formats);
+      if (!arr) throw new Error('keine gültigen Formate gefunden');
+      cb(arr);
+      toast(`${arr.length} Formate geladen – mit „Speichern“ übernehmen.`);
+    } catch (e) { toast('Import fehlgeschlagen: ' + e.message, 'err'); }
+  };
+  inp.click();
+}
+
+/* ======================= 18  Fokuspunkt & Motivkarte ======================= */
+function openFocusDialog(id) {
+  const rec = assetStore.get(id), meta = project.assets[id];
+  if (!rec || !meta || rec.role !== 'image') return;
+  let focus = meta.focus ? Object.assign({}, meta.focus) : null;
+  let showMap = true, all = false;
+  const maxW = Math.min(800, window.innerWidth - 120), maxH = Math.min(460, window.innerHeight - 300);
+  const k = Math.min(maxW / rec.w, maxH / rec.h);
+  const W = Math.round(rec.w * k), H = Math.round(rec.h * k);
+  const dpr = window.devicePixelRatio || 1;
+  const cv = h('canvas', { width: Math.round(W * dpr), height: Math.round(H * dpr), style: { width: W + 'px', height: H + 'px', display: 'block', borderRadius: '6px', cursor: 'crosshair', margin: '0 auto' } });
+  if (!rec.salBase) getSaliency(rec);
+  const base = rec.salBase;
+  const heat = makeCanvas(base.w, base.h);
+  {
+    const x = heat.getContext('2d'), im = x.createImageData(base.w, base.h);
+    for (let i = 0; i < base.data.length; i++) { const v = Math.min(1, base.data[i]); im.data[i * 4] = 255; im.data[i * 4 + 1] = 40; im.data[i * 4 + 2] = 60; im.data[i * 4 + 3] = Math.round(v * 210); }
+    x.putImageData(im, 0, 0);
+  }
+  let auto = { x: 0.5, y: 0.5 };
+  { let t = 0, sx = 0, sy = 0; for (let y = 0; y < base.h; y++) for (let x = 0; x < base.w; x++) { const v = base.data[y * base.w + x]; t += v; sx += v * (x + 0.5); sy += v * (y + 0.5); } if (t) auto = { x: sx / t / base.w, y: sy / t / base.h }; }
+  const draw = () => {
+    const x = ctx2d(cv);
+    x.setTransform(dpr, 0, 0, dpr, 0, 0);
+    x.drawImage(pickLevel(rec, W * dpr), 0, 0, W, H);
+    if (showMap) { x.globalAlpha = 0.75; x.drawImage(heat, 0, 0, W, H); x.globalAlpha = 1; }
+    for (const fc of rec.faces || []) { x.strokeStyle = '#ffd400'; x.lineWidth = 2; x.strokeRect(fc.x * W, fc.y * H, fc.w * W, fc.h * H); }
+    const mark = (p, col, dashed, r = 16) => {
+      x.save(); x.strokeStyle = col; x.lineWidth = 2.5; if (dashed) x.setLineDash([5, 4]);
+      x.beginPath(); x.arc(p.x * W, p.y * H, r, 0, Math.PI * 2); x.stroke();
+      x.beginPath(); x.moveTo(p.x * W - r - 6, p.y * H); x.lineTo(p.x * W - 4, p.y * H); x.moveTo(p.x * W + 4, p.y * H); x.lineTo(p.x * W + r + 6, p.y * H);
+      x.moveTo(p.x * W, p.y * H - r - 6); x.lineTo(p.x * W, p.y * H - 4); x.moveTo(p.x * W, p.y * H + 4); x.lineTo(p.x * W, p.y * H + r + 6); x.stroke(); x.restore();
+    };
+    if (!focus) mark(auto, 'rgba(255,255,255,.9)', true, 12);
+    if (focus) { mark(focus, '#000', false); mark(focus, ACCENT, false, 15); }
+    info.textContent = focus ? `Fokuspunkt gesetzt (${Math.round(focus.x * 100)} % / ${Math.round(focus.y * 100)} %). Klicke erneut, um ihn zu verschieben.` : 'Automatisch erkannt (gestrichelt). Klicke ins Bild, um den Fokuspunkt selbst festzulegen.';
+  };
+  cv.addEventListener('pointerdown', (e) => { const r = cv.getBoundingClientRect(); focus = { x: clamp((e.clientX - r.left) / W, 0, 1), y: clamp((e.clientY - r.top) / H, 0, 1) }; draw(); });
+  const info = h('div', { class: 'small muted', style: { marginTop: '8px', textAlign: 'center' } });
+  const body = h('div', null,
+    h('p', { class: 'small', style: { marginTop: 0, color: 'var(--text2)' } }, 'Der Fokuspunkt bestimmt, was in allen Formaten im Bild bleiben soll. Rot markiert, was die Automatik als Motiv erkennt.'),
+    cv, info,
+    h('div', { style: { display: 'flex', gap: '16px', marginTop: '10px', justifyContent: 'center', flexWrap: 'wrap' } },
+      h('label', { class: 'chk small' }, h('input', { type: 'checkbox', checked: showMap, onChange: (e) => { showMap = e.target.checked; draw(); } }), 'Motivkarte anzeigen'),
+      h('label', { class: 'chk small', title: 'Sonst gilt der Fokuspunkt nur für Formate, deren Ausschnitt noch automatisch ist' }, h('input', { type: 'checkbox', checked: all, onChange: (e) => { all = e.target.checked; } }), 'Auch manuell angepasste Ausschnitte neu setzen')),
+    !rec.faces && typeof window.FaceDetector !== 'function' ? h('div', { class: 'muted small', style: { textAlign: 'center', marginTop: '6px' } }, 'Hinweis: Gesichtserkennung ist in diesem Browser nicht aktiv – Hautton, Kontrast und Kanten werden genutzt.') : null);
+  draw();
+  const apply = (f) => {
+    History.change(() => {
+      meta.focus = f;
+      for (const s of project.sets) for (const fm of project.formats) {
+        const ab = s.artboards[fm.id]; if (!ab) continue;
+        const main = ab.layers.find((l) => l.role === 'main' && l.assetId === id);
+        if (!main) continue;
+        if (all) main.auto = true;
+        autoLayout(s, ab, fm);
+      }
+    });
+  };
+  const m = modal({
+    title: `Fokuspunkt – ${meta.name}`, wide: true, body,
+    foot: [h('button', { class: 'btn ghost', onClick: () => { apply(null); m.close(); toast('Fokuspunkt entfernt – Automatik bestimmt den Ausschnitt.'); } }, 'Fokus entfernen'),
+      h('div', { class: 'spacer' }), h('button', { class: 'btn', onClick: () => m.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onClick: () => { apply(focus); m.close(); toast(focus ? 'Fokuspunkt übernommen – Ausschnitte aktualisiert.' : 'Keine Änderung.'); } }, 'Übernehmen')],
+  });
+}
+
+/* ======================= 19  Automatische Sicherung (IndexedDB) ======================= */
+const AutoSave = {
+  db: null, stored: new Set(), restoreInfo: null, enabled: true,
+  async open() {
+    if (this.db) return this.db;
+    this.db = await new Promise((res, rej) => {
+      const r = indexedDB.open('banner-set-generator', 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('blobs'); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return this.db;
+  },
+  req(store, mode, fn) {
+    return this.open().then((db) => new Promise((res, rej) => {
+      const tx = db.transaction(store, mode); const st = tx.objectStore(store);
+      const r = fn(st); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+    }));
+  },
+  async save() {
+    if (!this.enabled) return;
+    try {
+      if (!imageIds().length) return;
+      const ids = usedAssetIds();
+      for (const id of ids) {
+        if (this.stored.has(id)) continue;
+        const rec = assetStore.get(id);
+        await this.req('blobs', 'readwrite', (st) => st.put({ blob: rec.blob, name: rec.name, role: rec.role, mime: rec.mime }, id));
+        this.stored.add(id);
+      }
+      await this.req('kv', 'readwrite', (st) => st.put({ savedAt: Date.now(), project: JSON.stringify(project), assets: ids, images: imageIds().length, name: project.name }, 'last'));
+    } catch (e) { /* Sicherung ist optional – Fehler nicht stören lassen */ }
+  },
+  async clear() {
+    try { await this.req('kv', 'readwrite', (st) => st.clear()); await this.req('blobs', 'readwrite', (st) => st.clear()); this.stored.clear(); } catch (e) { /* egal */ }
+  },
+  async check() {
+    try { this.restoreInfo = await this.req('kv', 'readonly', (st) => st.get('last')); } catch (e) { this.restoreInfo = null; }
+    if (this.restoreInfo && UI.view === 'empty') UI.refresh('center');
+  },
+  async restore() {
+    const info = this.restoreInfo; if (!info) return;
+    const list = [];
+    for (const id of info.assets) {
+      const b = await this.req('blobs', 'readonly', (st) => st.get(id));
+      if (b) list.push({ id, name: b.name, role: b.role, mime: b.mime, blob: b.blob });
+    }
+    this.restoreInfo = null;
+    await loadProjectData(JSON.parse(info.project), list);
+    list.forEach((a) => this.stored.add(a.id));
+    toast('Letzte Sitzung wiederhergestellt.');
+  },
+};
+const autosaveSoon = debounce(() => AutoSave.save(), 1200);
+function restoreCard() {
+  const info = AutoSave.restoreInfo;
+  if (!info) return null;
+  const d = new Date(info.savedAt);
+  const when = d.toLocaleDateString('de-DE') + ', ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  return h('div', { class: 'note info', style: { marginBottom: '18px', alignItems: 'center' } }, icon('info'),
+    h('span', { class: 'grow' }, h('b', null, 'Letzte Sitzung wiederherstellen? '), `„${info.name}“ vom ${when} – ${info.images} Bild${info.images === 1 ? '' : 'er'}.`),
+    h('button', { class: 'btn sm primary', onClick: () => AutoSave.restore() }, 'Wiederherstellen'),
+    h('button', { class: 'btn sm', onClick: () => { AutoSave.restoreInfo = null; AutoSave.clear(); UI.refresh('center'); } }, 'Verwerfen'));
+}
+
+/* ======================= 20  Start der Erweiterungen ======================= */
+function initExtras() {
+  const onHist = UI.onHistory.bind(UI), afterRestore = UI.afterRestore.bind(UI);
+  UI.onHistory = function () { onHist(); autosaveSoon(); };
+  UI.afterRestore = function () { afterRestore(); autosaveSoon(); };
+  window.addEventListener('beforeunload', (e) => { if (History.dirty && imageIds().length) { AutoSave.save(); e.preventDefault(); e.returnValue = ''; } });
+  AutoSave.check();
+}
+
 /* ======================= 13  Tastatur ======================= */
 function isTyping(e) {
   const t = e.target;
@@ -3522,8 +3908,8 @@ function setupKeys() {
     const k = e.key.toLowerCase();
     if (mod && k === 'z' && !isTyping(e)) { e.preventDefault(); e.shiftKey ? History.doRedo() : History.doUndo(); return; }
     if (mod && k === 'y' && !isTyping(e)) { e.preventDefault(); History.doRedo(); return; }
-    if (mod && k === 's') { e.preventDefault(); if (typeof saveProjectFile === 'function' && imageIds().length) saveProjectFile(); return; }
-    if (mod && k === 'o') { e.preventDefault(); if (typeof saveProjectFile === 'function') $('#fileProject').click(); return; }
+    if (mod && k === 's') { e.preventDefault(); if (typeof saveProjectFile === 'function' && imageIds().length) saveProjectFile(e.shiftKey); return; }
+    if (mod && k === 'o') { e.preventDefault(); if (typeof openProjectDialog === 'function') openProjectDialog(); return; }
     if (mod && k === 'e') { e.preventDefault(); if (project.sets.length) openExportDialog(UI.view === 'editor' ? 'one' : 'all'); return; }
     if (typeof Editor !== 'undefined' && UI.view === 'editor') Editor.onKeyDown(e);
   });
