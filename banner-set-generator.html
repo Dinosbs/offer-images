@@ -1,0 +1,2117 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banner-Set-Generator</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d99ff'/%3E%3Crect x='6' y='9' width='20' height='14' rx='2' fill='none' stroke='white' stroke-width='2.5'/%3E%3Crect x='9' y='12' width='6' height='3' fill='white'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#f0f0f0; --panel:#fff; --panel2:#f7f7f7; --hover:#f2f2f2;
+  --border:#e4e4e4; --border2:#d0d0d0;
+  --text:#1e1e1e; --text2:#555; --text3:#8a8a8a;
+  --accent:#0d99ff; --accent2:#0a84db; --accentWeak:#e6f4ff;
+  --danger:#e5383b; --warn:#a85f00; --warnBg:#fff2dc; --ok:#14ae5c; --okBg:#e3f7ec;
+  --canvas:#e5e5e5; --guide:#ff2e3b; --measure:#ff2e3b;
+  --radius:6px; --shadow:0 8px 30px rgba(0,0,0,.16),0 1px 3px rgba(0,0,0,.1);
+  color-scheme: light;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:default;opacity:.4}
+svg.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+[hidden]{display:none!important}
+.muted{color:var(--text3)} .small{font-size:12px} .nowrap{white-space:nowrap}
+.spacer{flex:1}
+kbd{font:11px/1 ui-monospace,Consolas,monospace;background:var(--panel2);border:1px solid var(--border2);border-bottom-width:2px;border-radius:4px;padding:2px 5px;color:var(--text2)}
+
+/* ---------- Buttons & Inputs ---------- */
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border:1px solid var(--border2);background:var(--panel);border-radius:var(--radius);white-space:nowrap;transition:background .1s,border-color .1s}
+.btn:hover:not(:disabled){background:var(--hover)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){background:var(--accent2)}
+.btn.danger{color:var(--danger)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.ghost:hover:not(:disabled){background:var(--hover)}
+.btn.sm{height:26px;padding:0 8px;font-size:12px}
+.btn.block{width:100%;justify-content:center}
+.btn.on{background:var(--accentWeak);border-color:var(--accent);color:var(--accent2)}
+.ib{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;background:transparent;border-radius:5px;color:var(--text2);padding:0}
+.ib:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.ib.on{background:var(--accentWeak);color:var(--accent2)}
+.inp{height:28px;border:1px solid var(--border2);border-radius:5px;padding:0 8px;background:#fff;min-width:0}
+.inp:focus,.num:focus-within,select.inp:focus,textarea.inp:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
+textarea.inp{height:auto;padding:6px 8px;resize:vertical}
+select.inp{padding:0 4px}
+.num{display:flex;align-items:center;height:28px;border:1px solid transparent;border-radius:5px;background:var(--panel2);min-width:0}
+.num:hover{border-color:var(--border2)}
+.num>span{flex:none;width:22px;text-align:center;color:var(--text3);font-size:11px;cursor:ew-resize;user-select:none}
+.num>input{flex:1;min-width:0;height:100%;border:0;background:transparent;padding:0 4px 0 0;outline:none;font-variant-numeric:tabular-nums}
+.num>em{font-style:normal;color:var(--text3);font-size:11px;padding-right:6px}
+.seg{display:inline-flex;background:var(--panel2);border:1px solid var(--border);border-radius:7px;padding:2px;gap:2px}
+.seg>button{border:0;background:transparent;height:26px;padding:0 10px;border-radius:5px;color:var(--text2);white-space:nowrap}
+.seg>button.on{background:#fff;color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.12);font-weight:600}
+.chk{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+.chk input{accent-color:var(--accent);width:14px;height:14px;margin:0}
+.switch{position:relative;display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+.switch input{position:absolute;opacity:0;pointer-events:none}
+.switch i{width:28px;height:16px;border-radius:8px;background:#c8c8c8;position:relative;flex:none;transition:background .15s}
+.switch i::after{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.switch input:checked+i{background:var(--accent)}
+.switch input:checked+i::after{left:14px}
+.switch input:focus-visible+i{outline:2px solid var(--accent);outline-offset:2px}
+input[type=range]{accent-color:var(--accent);width:100%}
+input[type=color]{width:28px;height:28px;border:1px solid var(--border2);border-radius:5px;padding:2px;background:#fff;cursor:pointer;flex:none}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:10px;font-size:11px;font-weight:600;background:var(--panel2);color:var(--text2);white-space:nowrap}
+.badge.warn{background:var(--warnBg);color:var(--warn)}
+.badge.ok{background:var(--okBg);color:#0b7a40}
+.badge.info{background:var(--accentWeak);color:var(--accent2)}
+.badge svg.ic{width:12px;height:12px}
+.note{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:6px;background:var(--panel2);color:var(--text2);font-size:12px}
+.note.warn{background:var(--warnBg);color:var(--warn)}
+.note.info{background:var(--accentWeak);color:#0a5d99}
+.note svg.ic{margin-top:1px}
+
+/* ---------- App-Gerüst ---------- */
+#app{display:grid;grid-template-columns:268px minmax(0,1fr) 292px;grid-template-rows:48px minmax(0,1fr);height:100vh}
+#topbar{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:0 10px 0 12px;background:var(--panel);border-bottom:1px solid var(--border);min-width:0}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;white-space:nowrap}
+.brand-mark{width:24px;height:24px;border-radius:6px;background:var(--accent);display:grid;place-items:center;color:#fff}
+.brand-mark svg.ic{width:15px;height:15px;stroke-width:1.8}
+.title-input{border:1px solid transparent;background:transparent;height:30px;border-radius:5px;padding:0 8px;width:180px;font-weight:600}
+.title-input:hover{border-color:var(--border2)}
+.title-input:focus{border-color:var(--accent);outline:none;background:#fff}
+.tb-sep{width:1px;height:24px;background:var(--border)}
+.tb-group{display:flex;align-items:center;gap:4px}
+#left,#right{background:var(--panel);overflow:hidden;display:flex;flex-direction:column;min-height:0}
+#left{border-right:1px solid var(--border)}
+#right{border-left:1px solid var(--border)}
+#center{position:relative;overflow:hidden;background:var(--canvas);min-width:0}
+.panel-sec{border-bottom:1px solid var(--border);padding:10px 12px}
+.panel-sec:last-child{border-bottom:0}
+.sec-head{display:flex;align-items:center;gap:6px;margin-bottom:8px;min-height:24px}
+.sec-head h3{margin:0;font-size:12px;font-weight:700;flex:1;letter-spacing:.01em}
+.scroll{overflow:auto;min-height:0}
+.grow{flex:1}
+
+/* ---------- Dateien (Assets) ---------- */
+.assets{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.asset{position:relative;aspect-ratio:1;border-radius:6px;overflow:hidden;background:var(--panel2) center/cover no-repeat;border:1px solid var(--border);cursor:grab}
+.asset:hover{border-color:var(--accent)}
+.asset .an{position:absolute;left:0;right:0;bottom:0;padding:2px 4px;font-size:10px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.65));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.asset .ax{position:absolute;right:2px;top:2px;width:20px;height:20px;border-radius:4px;border:0;background:rgba(255,255,255,.92);display:none;align-items:center;justify-content:center;padding:0;color:var(--text2)}
+.asset:hover .ax{display:flex}
+.asset .anr{position:absolute;left:3px;top:3px;min-width:18px;height:18px;border-radius:9px;background:rgba(0,0,0,.6);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;padding:0 4px}
+.asset.add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--text3);border:1px dashed var(--border2);background:transparent;cursor:pointer;font-size:11px}
+.asset.add:hover{color:var(--accent2);border-color:var(--accent);background:var(--accentWeak)}
+.logo-slot{display:flex;align-items:center;gap:10px;padding:6px;border:1px solid var(--border);border-radius:6px;cursor:grab}
+.logo-slot.empty{border-style:dashed;color:var(--text3);cursor:pointer}
+.logo-slot.empty:hover{color:var(--accent2);border-color:var(--accent);background:var(--accentWeak)}
+.logo-thumb{width:56px;height:40px;border-radius:4px;flex:none;background:#9aa3ad center/contain no-repeat;background-origin:content-box;padding:4px;
+  background-image:linear-gradient(45deg,#8b949e 25%,transparent 25%,transparent 75%,#8b949e 75%),linear-gradient(45deg,#8b949e 25%,transparent 25%,transparent 75%,#8b949e 75%);background-size:10px 10px;background-position:0 0,5px 5px}
+.logo-thumb img{width:100%;height:100%;object-fit:contain;display:block}
+
+/* ---------- Leerer Zustand ---------- */
+#emptyState{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:32px;overflow:auto}
+.empty-inner{max-width:760px;width:100%}
+.empty-inner h1{font-size:22px;margin:0 0 6px}
+.empty-inner>p{margin:0 0 20px;color:var(--text2)}
+.drops{display:grid;grid-template-columns:2fr 1fr;gap:14px}
+.drop{border:2px dashed #b9b9b9;border-radius:12px;background:rgba(255,255,255,.7);min-height:230px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:20px;cursor:pointer;transition:all .12s}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--accentWeak)}
+.drop .big{width:46px;height:46px;border-radius:12px;background:#fff;display:grid;place-items:center;color:var(--accent);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.drop .big svg.ic{width:24px;height:24px}
+.drop b{font-size:15px}
+.drop.done{border-style:solid;border-color:var(--ok);background:var(--okBg)}
+.steps{display:flex;gap:10px;margin-top:22px}
+.step{flex:1;display:flex;gap:10px;align-items:flex-start;background:rgba(255,255,255,.7);border-radius:10px;padding:12px;color:var(--text2);font-size:12px}
+.step i{font-style:normal;flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:700;font-size:12px}
+.step b{display:block;color:var(--text);font-size:13px}
+
+/* ---------- Übersicht ---------- */
+#overview{position:absolute;inset:0;overflow:auto;padding:18px 22px 40px}
+.ov-hint{display:flex;align-items:center;gap:10px;background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:16px;box-shadow:0 1px 2px rgba(0,0,0,.06);font-size:12px;color:var(--text2)}
+.ov-hint svg.ic{color:var(--accent);flex:none}
+.set{margin-bottom:28px}
+.set-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.set-name{font-size:15px;font-weight:700;border:1px solid transparent;background:transparent;border-radius:5px;height:30px;padding:0 6px;width:170px}
+.set-name:hover{border-color:var(--border2);background:#fff}
+.set-name:focus{outline:none;border-color:var(--accent);background:#fff}
+.tiles{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.tile{background:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.08);overflow:hidden;display:flex;flex-direction:column;transition:box-shadow .12s,transform .12s;position:relative}
+.tile:hover{box-shadow:0 0 0 2px var(--accent),0 4px 14px rgba(0,0,0,.12)}
+.tile.dropover{box-shadow:0 0 0 3px var(--accent),0 4px 14px rgba(0,0,0,.12)}
+.tile.disabled{opacity:.5}
+.tile-cv{display:block;cursor:pointer;background:#ddd}
+.tile-foot{display:flex;align-items:center;gap:6px;padding:7px 9px;min-height:36px;border-top:1px solid var(--border)}
+.tile-title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile-dim{color:var(--text3);font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tile-badges{display:flex;gap:4px;flex-wrap:wrap;padding:0 9px 8px;margin-top:-2px}
+.tile-badges .badge{cursor:help}
+.tile-assign{display:flex;align-items:center;gap:6px;padding:0 9px 8px}
+.tile-assign select{flex:1;height:26px;font-size:12px}
+.tile-assign .mini{width:26px;height:26px;border-radius:4px;background:#ddd center/cover;flex:none}
+.tile-actions{position:absolute;right:6px;top:6px;display:none;gap:4px}
+.tile:hover .tile-actions{display:flex}
+.tile-actions .ib{background:rgba(255,255,255,.95);box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.tile-empty{display:grid;place-items:center;color:var(--text3);font-size:12px;text-align:center;padding:10px}
+
+/* ---------- Editor ---------- */
+#editor{position:absolute;inset:0;display:flex;flex-direction:column}
+#editorBar{height:40px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--border)}
+.crumb{display:flex;align-items:center;gap:4px;font-weight:600;white-space:nowrap;overflow:hidden}
+.crumb .muted{font-weight:400}
+#canvasWrap{position:relative;flex:1;min-height:0;overflow:hidden;outline:none}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.zoom-ind{min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
+.canvas-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:rgba(30,30,30,.86);color:#fff;font-size:12px;padding:6px 12px;border-radius:16px;pointer-events:none;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.canvas-hint kbd{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.25);color:#fff}
+
+/* ---------- Ebenen ---------- */
+.fmt-list{display:flex;flex-direction:column;gap:1px}
+.fmt-item{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:5px;cursor:pointer;min-height:30px}
+.fmt-item:hover{background:var(--hover)}
+.fmt-item.on{background:var(--accentWeak)}
+.fmt-item .fi-thumb{width:36px;height:22px;flex:none;border-radius:3px;background:#ddd;display:block}
+.fmt-item .fi-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.layers{display:flex;flex-direction:column;gap:1px;user-select:none}
+.layer{display:flex;align-items:center;gap:6px;height:32px;padding:0 4px 0 6px;border-radius:5px;cursor:default;position:relative}
+.layer:hover{background:var(--hover)}
+.layer.sel{background:var(--accentWeak)}
+.layer.hidden-l .l-name,.layer.hidden-l .l-ic{opacity:.45}
+.layer .l-ic{color:var(--text2);display:flex}
+.layer .l-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.layer .l-name input{width:100%;height:24px;border:1px solid var(--accent);border-radius:4px;padding:0 4px;outline:none}
+.layer .ib{width:24px;height:24px;visibility:hidden}
+.layer:hover .ib,.layer .ib.keep{visibility:visible}
+.layer.drop-before::before,.layer.drop-after::after{content:"";position:absolute;left:4px;right:4px;height:2px;background:var(--accent);border-radius:1px}
+.layer.drop-before::before{top:-1px}
+.layer.drop-after::after{bottom:-1px}
+.layer.dragging{opacity:.4}
+.l-warn{color:var(--warn);display:flex}
+
+/* ---------- Eigenschaften ---------- */
+.props{flex:1;overflow:auto}
+.prop-row{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
+.prop-row.three{grid-template-columns:1fr 1fr 28px}
+.prop-line{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-height:28px}
+.prop-line>label:first-child,.prop-line>.lbl{width:78px;flex:none;color:var(--text2);font-size:12px}
+.prop-line .grow{flex:1;min-width:0}
+.stop-row{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.stop-row .num{flex:1}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12px}
+.kv dt{color:var(--text3)} .kv dd{margin:0;font-variant-numeric:tabular-nums}
+.asset-pick{display:flex;align-items:center;gap:8px;padding:6px;border:1px solid var(--border);border-radius:6px;margin-bottom:8px}
+.asset-pick .ap-thumb{width:44px;height:32px;border-radius:4px;background:#ddd center/cover no-repeat;flex:none}
+.asset-pick .ap-thumb.contain{background-size:contain;background-color:#9aa3ad}
+.asset-pick .ap-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.checklist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.checklist li{display:flex;gap:8px;align-items:flex-start;font-size:12px;color:var(--text2)}
+.checklist li b{color:var(--text)}
+.checklist .ck{flex:none;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;background:var(--panel2);color:var(--text3);font-size:11px;font-weight:700}
+.checklist .ck.done{background:var(--ok);color:#fff}
+.warn-list{display:flex;flex-direction:column;gap:6px}
+.warn-item{display:flex;gap:8px;align-items:flex-start;padding:7px 8px;border-radius:6px;background:var(--warnBg);color:var(--warn);font-size:12px;cursor:pointer;border:0;text-align:left;width:100%}
+.warn-item:hover{filter:brightness(.97)}
+
+/* ---------- Dialoge ---------- */
+.modal-back{position:fixed;inset:0;background:rgba(20,20,20,.38);display:flex;align-items:center;justify-content:center;z-index:100;padding:20px;animation:fade .12s}
+@keyframes fade{from{opacity:0}}
+.modal{background:#fff;border-radius:12px;box-shadow:var(--shadow);width:min(560px,100%);max-height:calc(100vh - 40px);display:flex;flex-direction:column;animation:pop .14s}
+.modal.wide{width:min(900px,100%)}
+@keyframes pop{from{transform:scale(.97);opacity:0}}
+.modal-head{display:flex;align-items:center;gap:8px;padding:16px 18px 6px}
+.modal-head h2{margin:0;font-size:17px;flex:1}
+.modal-body{padding:8px 18px 14px;overflow:auto}
+.modal-foot{display:flex;align-items:center;gap:8px;padding:12px 18px;border-top:1px solid var(--border)}
+.choice-cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:6px 0 10px}
+.choice{border:2px solid var(--border);border-radius:10px;padding:14px;text-align:left;background:#fff;display:flex;flex-direction:column;gap:6px}
+.choice:hover{border-color:var(--accent);background:var(--accentWeak)}
+.choice b{font-size:14px}
+.choice span{color:var(--text2);font-size:12px}
+.choice .pic{display:flex;gap:4px;margin-bottom:4px}
+.choice .pic i{display:block;height:22px;border-radius:3px;background:#cfd8e3}
+.choice .pic i.a{background:#7fb8e6}.choice .pic i.b{background:#f0b37e}.choice .pic i.c{background:#9fd7a8}
+.fmt-table{width:100%;border-collapse:collapse}
+.fmt-table th{font-size:11px;color:var(--text3);font-weight:600;text-align:left;padding:4px;border-bottom:1px solid var(--border);white-space:nowrap}
+.fmt-table td{padding:3px 4px;border-bottom:1px solid var(--border);vertical-align:middle}
+.fmt-table tr.dragging{opacity:.4}
+.fmt-table tr.drop-before td{box-shadow:inset 0 2px 0 var(--accent)}
+.fmt-table tr.drop-after td{box-shadow:inset 0 -2px 0 var(--accent)}
+.fmt-table tr.off td:not(:last-child){opacity:.5}
+.fmt-table .inp{width:100%;height:28px}
+.fmt-table .grip{cursor:grab;color:var(--text3);display:flex;justify-content:center}
+.fmt-table .ratio{color:var(--text2);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.field{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.field>label{font-weight:600;font-size:12px}
+.field .help{font-size:11px;color:var(--text3)}
+.field-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.field-row.three{grid-template-columns:1fr 1fr 1fr}
+.ph-list{display:flex;flex-wrap:wrap;gap:4px}
+.ph-list button{border:1px solid var(--border2);background:var(--panel2);border-radius:4px;font:11px ui-monospace,Consolas,monospace;padding:2px 6px}
+.ph-list button:hover{border-color:var(--accent);color:var(--accent2)}
+.progress{height:6px;background:var(--panel2);border-radius:3px;overflow:hidden}
+.progress>i{display:block;height:100%;background:var(--accent);width:0;transition:width .15s}
+.settings-grid h4{margin:14px 0 8px;font-size:13px}
+.settings-grid h4:first-child{margin-top:0}
+.menu{position:fixed;z-index:120;background:#fff;border-radius:8px;box-shadow:var(--shadow);padding:4px;min-width:200px;animation:fade .08s}
+.menu button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;padding:7px 10px;border-radius:5px;text-align:left;white-space:nowrap}
+.menu button:hover:not(:disabled){background:var(--accentWeak)}
+.menu button .k{margin-left:auto;color:var(--text3);font-size:11px;padding-left:16px}
+.menu hr{border:0;border-top:1px solid var(--border);margin:4px 0}
+
+/* ---------- Toasts & Drop-Overlay ---------- */
+#toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center;z-index:200;pointer-events:none}
+.toast{background:#222;color:#fff;padding:9px 14px;border-radius:8px;box-shadow:var(--shadow);font-size:13px;animation:pop .15s;max-width:560px;display:flex;align-items:center;gap:8px}
+.toast.warn{background:#8a4b00}
+.toast.err{background:#b3261e}
+#dropOverlay{position:fixed;inset:0;z-index:150;background:rgba(13,153,255,.12);border:3px dashed var(--accent);display:flex;align-items:center;justify-content:center;pointer-events:none}
+#dropOverlay div{background:#fff;padding:14px 22px;border-radius:10px;font-weight:600;box-shadow:var(--shadow);font-size:15px}
+#busy{position:fixed;inset:0;z-index:180;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.4)}
+#busy div{background:#fff;border-radius:10px;padding:14px 18px;box-shadow:var(--shadow);display:flex;align-items:center;gap:10px;min-width:260px}
+.spin{width:18px;height:18px;border:2.5px solid var(--accentWeak);border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (max-width:1100px){#app{grid-template-columns:230px minmax(0,1fr) 260px}.brand span{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand"><div class="brand-mark" id="brandMark"></div><span>Banner-Set-Generator</span></div>
+    <input id="projectName" class="title-input" value="Projekt" title="Projektname (wird für {Projekt} im Dateinamen genutzt)" spellcheck="false">
+    <div class="tb-sep"></div>
+    <div class="tb-group" id="tbImport"></div>
+    <div class="tb-sep"></div>
+    <div id="modeWrap" class="tb-group"></div>
+    <div class="tb-sep"></div>
+    <div class="tb-group" id="tbHistory"></div>
+    <div class="spacer"></div>
+    <div class="tb-group" id="tbRight"></div>
+  </header>
+  <aside id="left"></aside>
+  <main id="center">
+    <div id="emptyState" hidden></div>
+    <div id="overview" hidden></div>
+    <div id="editor" hidden>
+      <div id="editorBar"></div>
+      <div id="canvasWrap" tabindex="0"><canvas id="cv"></canvas><div class="canvas-hint" id="canvasHint" hidden></div></div>
+    </div>
+  </main>
+  <aside id="right"></aside>
+</div>
+<div id="dropOverlay" hidden><div>Dateien loslassen zum Importieren</div></div>
+<div id="toasts"></div>
+<input type="file" id="fileImages" multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden>
+<input type="file" id="fileLogo" accept="image/svg+xml,image/png,image/jpeg,image/webp,.svg,.png,.jpg,.jpeg,.webp" hidden>
+<input type="file" id="fileProject" accept=".json,application/json" hidden>
+<input type="file" id="fileFormats" accept=".json,application/json" hidden>
+<input type="file" id="fileReplace" accept="image/svg+xml,image/png,image/jpeg,image/webp,.svg,.png,.jpg,.jpeg,.webp" hidden>
+<script>
+'use strict';
+/* ==========================================================================
+   Banner-Set-Generator
+   Eine Datei, keine Abhängigkeiten, läuft offline per Doppelklick.
+   Bilder verlassen den Rechner nicht.
+
+   Abschnitte
+     1  Hilfsfunktionen            2  Speicher (localStorage)
+     3  Formate & Einstellungen    4  Assets (Bilder, Logos)
+     5  Motiverkennung             6  Dokumentmodell (Projekt, Sets, Ebenen)
+     7  Automatik                  8  Renderer
+     9  Rückgängig/Wiederholen     10 Export & ZIP
+     11 Oberfläche                 12 Editor
+     13 Tastatur                   14 Start
+
+   Koordinaten: Alle Ebenen-Geometrien werden in Exportpixeln des jeweiligen
+   Formats gespeichert. Die Bildschirmansicht ist nur eine Transformation.
+   ========================================================================== */
+const APP = { name: 'Banner-Set-Generator', version: '1.0.0', fileTag: 'banner-set-generator-project', formatsTag: 'banner-set-generator-formats' };
+const MAX_DIM = 16000;
+
+/* ======================= 1  Hilfsfunktionen ======================= */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
+const round2 = (v) => Math.round(v * 100) / 100;
+let _uidN = 0;
+const uid = (p = 'id') => p + '_' + Math.random().toString(36).slice(2, 8) + (_uidN++).toString(36);
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function gcd(a, b) { a = Math.abs(Math.round(a)); b = Math.abs(Math.round(b)); while (b) [a, b] = [b, a % b]; return a || 1; }
+function ratioLabel(w, hh) {
+  const g = gcd(w, hh); const a = Math.round(w / g), b = Math.round(hh / g);
+  if (a > 99 || b > 99) return (w / hh).toFixed(2).replace('.', ',') + ' : 1';
+  return a + ':' + b;
+}
+function fmtBytes(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return Math.round(n / 1024) + ' KB';
+  return (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
+}
+const fmtPx = (v) => String(Math.round(v));
+const fmtPct = (v) => Math.round(v * 100) + ' %';
+function baseName(n) { return String(n || '').replace(/\.[^.]+$/, ''); }
+function mergeDeep(target, src) {
+  if (!src || typeof src !== 'object') return target;
+  for (const k of Object.keys(target)) {
+    if (!(k in src)) continue;
+    const tv = target[k], sv = src[k];
+    if (tv && typeof tv === 'object' && !Array.isArray(tv)) mergeDeep(tv, sv);
+    else if (typeof sv === typeof tv) target[k] = sv;
+  }
+  return target;
+}
+
+/** DOM-Helfer: h('div', {class:'x', onClick: fn}, kinder…) */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+      else if (k === 'html') el.innerHTML = v;
+      else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'selected' || k === 'indeterminate') el[k] = v;
+      else if (k === 'dataset') Object.assign(el.dataset, v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+  }
+  appendKids(el, kids);
+  return el;
+}
+function appendKids(el, kids) {
+  for (const k of kids) {
+    if (k == null || k === false) continue;
+    if (Array.isArray(k)) appendKids(el, k);
+    else el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+}
+const ICONS = {
+  eye: '<path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+  eyeOff: '<path d="M2 2l12 12M6.6 3.7A6.9 6.9 0 0 1 8 3.5c4 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.9 2.4M10.1 10.6A2 2 0 0 1 6.4 7.1M4.2 4.9A11 11 0 0 0 1.5 8s2.5 4.5 6.5 4.5c1 0 1.9-.2 2.7-.6"/>',
+  lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+  unlock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7"/>',
+  trash: '<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v5M9.5 6.5v5"/>',
+  copy: '<rect x="5" y="5" width="8.5" height="8.5" rx="1"/><path d="M3 10.5h-.5v-8h8V3"/>',
+  plus: '<path d="M8 3v10M3 8h10"/>',
+  image: '<rect x="2" y="3" width="12" height="10" rx="1"/><circle cx="5.5" cy="6.5" r="1.2"/><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3"/>',
+  logo: '<path d="M8 1.8l1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.2l-3.7 2.1.8-4.2L2 6.2l4.2-.5z"/>',
+  gradient: '<rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M2.5 9.5l7-7M2.5 13.5l11-11M7 13.5l6.5-6.5"/>',
+  fill: '<rect x="2.5" y="2.5" width="11" height="11" rx="1.5" fill="currentColor" fill-opacity=".3"/>',
+  text: '<path d="M3 3.5h10M8 3.5V13M6 13h4"/>',
+  crop: '<path d="M4 1.5V12h10.5M1.5 4H12v10.5"/>',
+  undo: '<path d="M5 3L2 6l3 3"/><path d="M2 6h7.5a4 4 0 0 1 0 8H6"/>',
+  redo: '<path d="M11 3l3 3-3 3"/><path d="M14 6H6.5a4 4 0 0 0 0 8H10"/>',
+  download: '<path d="M8 2v8.5M4.5 7L8 10.5 11.5 7M2.5 13.5h11"/>',
+  upload: '<path d="M8 11V2.5M4.5 6L8 2.5 11.5 6M2.5 13.5h11"/>',
+  gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
+  grid: '<rect x="2" y="2" width="5" height="5" rx=".8"/><rect x="9" y="2" width="5" height="5" rx=".8"/><rect x="2" y="9" width="5" height="5" rx=".8"/><rect x="9" y="9" width="5" height="5" rx=".8"/>',
+  left: '<path d="M10 3L5 8l5 5"/>', right: '<path d="M6 3l5 5-5 5"/>', down: '<path d="M3.5 6l4.5 4.5L12.5 6"/>', up: '<path d="M3.5 10l4.5-4.5 4.5 4.5"/>',
+  warn: '<path d="M8 1.8L15 14H1z"/><path d="M8 6.2v3.6M8 11.8v.2"/>',
+  check: '<path d="M3 8.5l3 3 7-7"/>', x: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>',
+  grip: '<circle cx="6" cy="4" r=".6"/><circle cx="10" cy="4" r=".6"/><circle cx="6" cy="8" r=".6"/><circle cx="10" cy="8" r=".6"/><circle cx="6" cy="12" r=".6"/><circle cx="10" cy="12" r=".6"/>',
+  swap: '<path d="M2.5 5.5h10L10 3M13.5 10.5h-10L6 13"/>',
+  magic: '<path d="M2.5 13.5l7-7M9.5 1.5v2M9.5 8.5v-.01M13.5 5.5h-2M7.5 5.5h-1M12.3 2.7l-1.2 1.2M12.3 8.3l-1.2-1.2"/>',
+  link: '<path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L5.5 8"/>',
+  pipette: '<path d="M10.5 2.5l3 3-1.5 1.5-3-3zM9.2 4.2l2.6 2.6-6.3 6.3H2.9v-2.6z"/>',
+  target: '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.4"/><path d="M8 .8v2.4M8 12.8v2.4M.8 8h2.4M12.8 8h2.4"/>',
+  folder: '<path d="M1.5 3.5V13h13V5.5H7.5L6 3.5z"/>',
+  save: '<path d="M2.5 2.5h9l2 2v9h-11z"/><path d="M5 2.5V6h5V2.5M4.5 13.5v-4h7v4"/>',
+  layers: '<path d="M8 2l6 3.2-6 3.2-6-3.2z"/><path d="M2 8.2l6 3.2 6-3.2M2 11l6 3.2 6-3.2"/>',
+  info: '<circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.1"/>',
+  more: '<circle cx="3.5" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="12.5" cy="8" r=".8"/>',
+  hand: '<path d="M5.5 8V3.5a1 1 0 0 1 2 0V7M7.5 6.5v-4a1 1 0 0 1 2 0v4M9.5 6.5V4a1 1 0 0 1 2 0v5.5c0 2.5-1.5 4.5-4 4.5-1.6 0-2.6-.8-3.4-2L2.5 9a1 1 0 0 1 1.6-1.2L5.5 9.5"/>',
+  fit: '<path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/>',
+  minus: '<path d="M3 8h10"/>',
+  ruler: '<path d="M1.5 10.5l9-9 4 4-9 9z"/><path d="M4.5 7.5l1.5 1.5M6.5 5.5l1 1M8.5 3.5l1.5 1.5"/>',
+  zip: '<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M7 1.5v1M7 4v1M7 6.5v1M6.2 9h1.6v2.2H6.2z"/>',
+  file: '<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/>',
+  radial: '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3"/>',
+  linear: '<rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M5 2v12M8 2v12M11 2v12"/>',
+  frame: '<path d="M4.5 1.5v13M11.5 1.5v13M1.5 4.5h13M1.5 11.5h13"/>',
+};
+function icon(name, cls) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 16 16');
+  s.setAttribute('class', 'ic' + (cls ? ' ' + cls : ''));
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = ICONS[name] || '';
+  return s;
+}
+function toast(msg, kind = '', ms = 3200) {
+  const t = h('div', { class: 'toast ' + kind }, kind === 'warn' || kind === 'err' ? icon('warn') : null, msg);
+  $('#toasts').append(t);
+  setTimeout(() => { t.style.transition = 'opacity .25s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 260); }, ms);
+}
+let busyDepth = 0;
+function busy(on, msg = 'Bitte warten …') {
+  busyDepth = Math.max(0, busyDepth + (on ? 1 : -1));
+  let el = $('#busy');
+  if (busyDepth > 0) {
+    if (!el) { el = h('div', { id: 'busy' }, h('div', null, h('div', { class: 'spin' }), h('span', { id: 'busyMsg' }))); document.body.append(el); }
+    $('#busyMsg').textContent = msg;
+  } else if (el) el.remove();
+}
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name });
+  document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 5000);
+}
+function readFileAsText(file) { return file.text(); }
+function blobToDataURL(blob) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+}
+async function dataURLToBlob(url) { const r = await fetch(url); return r.blob(); }
+
+/* ======================= 2  Speicher ======================= */
+const LS = {
+  get(key, fallback = null) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } },
+  set(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); return true; }
+    catch (e) { toast('Konnte nicht im Browser speichern (Speicher voll oder gesperrt).', 'err'); return false; }
+  },
+};
+const KEY_FORMATS = 'bsg.formats.v1', KEY_SETTINGS = 'bsg.settings.v1', KEY_UI = 'bsg.ui.v1';
+
+/* ======================= 3  Formate & Einstellungen ======================= */
+const DEFAULT_FORMATS = [
+  { id: 'fmt_t3', nr: '01', name: 'T3', width: 2700, height: 1800, hasLogo: false, enabled: true },
+  { id: 'fmt_t2logo', nr: '02', name: 'T2 Logo', width: 2700, height: 1800, hasLogo: true, enabled: true },
+  { id: 'fmt_t1', nr: '03', name: 'T1', width: 4500, height: 1500, hasLogo: false, enabled: true },
+  { id: 'fmt_t1logo', nr: '04', name: 'T1 Logo', width: 4500, height: 1500, hasLogo: true, enabled: true },
+  { id: 'fmt_offer', nr: '05', name: 'Offer Details', width: 3900, height: 1275, hasLogo: false, enabled: true },
+  { id: 'fmt_t4', nr: '06', name: 'T4', width: 3000, height: 1500, hasLogo: false, enabled: true },
+  { id: 'fmt_zusatz', nr: '07', name: 'Zusatzbild', width: 3900, height: 1275, hasLogo: false, enabled: true },
+];
+const DEFAULT_SETTINGS = {
+  logo: { marginUnit: '%', margin: 3, maxWidthPct: 25, maxHeightPct: 25, landscapeFrom: 1.2, smallFactor: 50 },
+  readability: { enabled: true, minContrast: 3, maxBusy: 35 },
+  gradient: { autoColor: true, color: '#000000', alpha1: 60, alpha2: 0, smooth: true },
+  export: { type: 'jpeg', quality: 85, pattern: '{Set}_{Nr}_{Formatname}.{ext}', jpegBg: '#ffffff' },
+  editor: { snap: true, snapPx: 6 },
+  upscaleTolerance: 2,
+};
+function normalizeFormat(f, i) {
+  if (!f || typeof f !== 'object') return null;
+  const w = Math.round(+f.width), hh = Math.round(+f.height);
+  if (!(w >= 1 && w <= MAX_DIM && hh >= 1 && hh <= MAX_DIM)) return null;
+  return {
+    id: String(f.id || uid('fmt')),
+    nr: String(f.nr != null && f.nr !== '' ? f.nr : String(i + 1).padStart(2, '0')).slice(0, 12),
+    name: String(f.name || 'Format ' + (i + 1)).slice(0, 60),
+    width: w, height: hh, hasLogo: !!f.hasLogo, enabled: f.enabled !== false,
+  };
+}
+function normalizeFormats(arr) {
+  if (!Array.isArray(arr)) return null;
+  const seen = new Set();
+  const out = [];
+  arr.forEach((f, i) => {
+    const n = normalizeFormat(f, i);
+    if (!n) return;
+    if (seen.has(n.id)) n.id = uid('fmt');
+    seen.add(n.id); out.push(n);
+  });
+  return out.length ? out : null;
+}
+let templates = normalizeFormats(LS.get(KEY_FORMATS)) || clone(DEFAULT_FORMATS);
+const saveTemplates = () => LS.set(KEY_FORMATS, templates);
+let settings = mergeDeep(clone(DEFAULT_SETTINGS), LS.get(KEY_SETTINGS) || {});
+const saveSettings = () => LS.set(KEY_SETTINGS, settings);
+function formatsEqual(a, b) {
+  const pick = (l) => JSON.stringify(l.map((f) => [f.id, f.nr, f.name, f.width, f.height, f.hasLogo, f.enabled]));
+  return pick(a) === pick(b);
+}
+
+/* ======================= 4  Assets ======================= */
+/** Laufzeitdaten der Bilder (Bitmaps, Vorschaustufen, Motivkarte). Das
+    Dokument (project.assets) hält nur Metadaten, damit Undo leichtgewichtig bleibt. */
+const assetStore = new Map();
+const LIN = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+const relLum = (r, g, b) => 0.2126 * LIN[r] + 0.7152 * LIN[g] + 0.0722 * LIN[b];
+const contrastRatio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+function loadImageEl(url) {
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('Bild konnte nicht gelesen werden')); im.src = url; });
+}
+function makeCanvas(w, hh) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(hh)); return c; }
+function ctx2d(c, opts) { const x = c.getContext('2d', opts); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; return x; }
+const isSvgFile = (f) => f.type === 'image/svg+xml' || /\.svg$/i.test(f.name || '');
+const isRasterFile = (f) => /^image\/(jpeg|png|webp)$/.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name || '');
+const isJsonFile = (f) => f.type === 'application/json' || /\.json$/i.test(f.name || '');
+
+function prepareSvg(text) {
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+  const svg = doc.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== 'svg' || doc.getElementsByTagName('parsererror').length) throw new Error('SVG-Datei ist ungültig');
+  const num = (v) => (v && !String(v).includes('%') ? parseFloat(v) : NaN);
+  const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+  let w = num(svg.getAttribute('width')), hh = num(svg.getAttribute('height'));
+  let ar;
+  if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) ar = vb[2] / vb[3];
+  else if (w > 0 && hh > 0) { ar = w / hh; svg.setAttribute('viewBox', `0 0 ${w} ${hh}`); }
+  else { ar = 2; svg.setAttribute('viewBox', '0 0 300 150'); }
+  const BIG = 4096;
+  w = ar >= 1 ? BIG : Math.round(BIG * ar); hh = ar >= 1 ? Math.round(BIG / ar) : BIG;
+  svg.setAttribute('width', w); svg.setAttribute('height', hh);
+  const out = new XMLSerializer().serializeToString(svg);
+  return { url: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out), w, h: hh };
+}
+
+async function decodeAsset(blob, meta) {
+  const name = meta.name || 'Bild';
+  const rec = { id: meta.id || uid('a'), role: meta.role || 'image', name, mime: meta.mime || blob.type || '', blob, isSvg: false, w: 0, h: 0, levels: [], thumb: '' };
+  if (rec.mime === 'image/svg+xml' || isSvgFile({ type: blob.type, name })) {
+    rec.isSvg = true; rec.mime = 'image/svg+xml';
+    const { url, w, h: hh } = prepareSvg(await blob.text());
+    const img = await loadImageEl(url);
+    for (const side of [512, 2048, 4096]) {
+      const k = side / Math.max(w, hh);
+      const c = makeCanvas(w * k, hh * k);
+      ctx2d(c).drawImage(img, 0, 0, c.width, c.height);
+      rec.levels.push({ src: c, w: c.width, h: c.height });
+    }
+    rec.w = rec.levels[2].w; rec.h = rec.levels[2].h;
+  } else {
+    let bmp;
+    try { bmp = await createImageBitmap(blob); }
+    catch (e) {
+      const url = URL.createObjectURL(blob);
+      try { bmp = await createImageBitmap(await loadImageEl(url)); } finally { URL.revokeObjectURL(url); }
+    }
+    rec.w = bmp.width; rec.h = bmp.height;
+    const long = Math.max(rec.w, rec.h);
+    for (const side of [512, 2048]) {
+      if (long > side * 1.25) {
+        const k = side / long;
+        const lv = await createImageBitmap(bmp, { resizeWidth: Math.max(1, Math.round(rec.w * k)), resizeHeight: Math.max(1, Math.round(rec.h * k)), resizeQuality: 'high' });
+        rec.levels.push({ src: lv, w: lv.width, h: lv.height });
+      }
+    }
+    rec.levels.push({ src: bmp, w: rec.w, h: rec.h });
+  }
+  rec.thumb = makeThumb(rec);
+  return rec;
+}
+/** Kleinste Vorschaustufe, die mindestens `needW` Pixel breit ist. */
+function pickLevel(rec, needW) {
+  for (const lv of rec.levels) if (lv.w >= needW) return lv.src;
+  return rec.levels[rec.levels.length - 1].src;
+}
+function makeThumb(rec, side = 220) {
+  const lv = rec.levels[0];
+  const k = Math.min(1, side / Math.max(lv.w, lv.h));
+  const c = makeCanvas(lv.w * k, lv.h * k);
+  ctx2d(c).drawImage(lv.src, 0, 0, c.width, c.height);
+  return rec.mime === 'image/jpeg' ? c.toDataURL('image/jpeg', 0.82) : c.toDataURL('image/png');
+}
+/** Logo-Analyse: transparenter Rand (Trim), mittlere Helligkeit, Transparenz. */
+function getLogoInfo(rec) {
+  if (rec.logoInfo) return rec.logoInfo;
+  const lv = rec.levels.find((l) => Math.max(l.w, l.h) >= 1000) || rec.levels[rec.levels.length - 1];
+  const k = Math.min(1, 1024 / Math.max(lv.w, lv.h));
+  const w = Math.max(1, Math.round(lv.w * k)), hh = Math.max(1, Math.round(lv.h * k));
+  const c = makeCanvas(w, hh); const x = ctx2d(c, { willReadFrequently: true });
+  x.drawImage(lv.src, 0, 0, w, hh);
+  const d = x.getImageData(0, 0, w, hh).data;
+  let minX = w, minY = hh, maxX = -1, maxY = -1, transp = 0, sumL = 0, sumA = 0;
+  for (let y = 0; y < hh; y++) {
+    for (let xx = 0; xx < w; xx++) {
+      const i = (y * w + xx) * 4, a = d[i + 3];
+      if (a < 250) transp++;
+      if (a > 12) { if (xx < minX) minX = xx; if (xx > maxX) maxX = xx; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+      if (a > 0) { sumL += relLum(d[i], d[i + 1], d[i + 2]) * a; sumA += a; }
+    }
+  }
+  const hasAlpha = transp / (w * hh) > 0.01;
+  if (maxX < 0) { minX = 0; minY = 0; maxX = w - 1; maxY = hh - 1; }
+  const trim = hasAlpha ? { x: minX / w, y: minY / hh, w: (maxX - minX + 1) / w, h: (maxY - minY + 1) / hh } : { x: 0, y: 0, w: 1, h: 1 };
+  rec.logoInfo = { hasAlpha, trim, lum: sumA ? sumL / sumA : 0.5 };
+  return rec.logoInfo;
+}
+
+/* ======================= 5  Motiverkennung ======================= */
+function rgb2lab(r, g, b) {
+  const R = LIN[r], G = LIN[g], B = LIN[b];
+  const X = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047, Y = 0.2126 * R + 0.7152 * G + 0.0722 * B, Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(X), fy = f(Y), fz = f(Z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+function boxBlur(src, w, hh, r, passes = 2) {
+  if (r < 1) return Float32Array.from(src);
+  let a = Float32Array.from(src), b = new Float32Array(src.length);
+  for (let p = 0; p < passes; p++) {
+    for (let y = 0; y < hh; y++) {
+      let acc = 0; const row = y * w;
+      for (let x = -r; x <= r; x++) acc += a[row + clamp(x, 0, w - 1)];
+      for (let x = 0; x < w; x++) {
+        b[row + x] = acc / (2 * r + 1);
+        acc += a[row + clamp(x + r + 1, 0, w - 1)] - a[row + clamp(x - r, 0, w - 1)];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let y = -r; y <= r; y++) acc += b[clamp(y, 0, hh - 1) * w + x];
+      for (let y = 0; y < hh; y++) {
+        a[y * w + x] = acc / (2 * r + 1);
+        acc += b[clamp(y + r + 1, 0, hh - 1) * w + x] - b[clamp(y - r, 0, hh - 1) * w + x];
+      }
+    }
+  }
+  return a;
+}
+function sobel(L, w, hh) {
+  const out = new Float32Array(L.length);
+  for (let y = 1; y < hh - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const gx = -L[i - w - 1] - 2 * L[i - 1] - L[i + w - 1] + L[i - w + 1] + 2 * L[i + 1] + L[i + w + 1];
+      const gy = -L[i - w - 1] - 2 * L[i - w] - L[i - w + 1] + L[i + w - 1] + 2 * L[i + w] + L[i + w + 1];
+      out[i] = Math.hypot(gx, gy);
+    }
+  }
+  return out;
+}
+function percentile(arr, p) { const s = Float32Array.from(arr).sort(); return s[Math.floor((s.length - 1) * p)] || 0; }
+function normalizeP(arr, p = 0.98) { const q = percentile(arr, p) || 1e-6; for (let i = 0; i < arr.length; i++) arr[i] = Math.min(1, arr[i] / q); return arr; }
+
+/** Motivkarte (~160 px): Farbabstand, Kantendichte, Sättigung, Hautton, Mittengewicht. */
+function computeSaliencyBase(rec) {
+  const MAX = 160;
+  const lv = rec.levels[0];
+  const k = MAX / Math.max(rec.w, rec.h);
+  const w = Math.max(8, Math.round(rec.w * k)), hh = Math.max(8, Math.round(rec.h * k));
+  const c = makeCanvas(w, hh); const x = ctx2d(c, { willReadFrequently: true });
+  x.fillStyle = '#fff'; x.fillRect(0, 0, w, hh); x.drawImage(lv.src, 0, 0, w, hh);
+  const d = x.getImageData(0, 0, w, hh).data;
+  const n = w * hh;
+  const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), skin = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
+    const lab = rgb2lab(r, g, b); L[i] = lab[0]; A[i] = lab[1]; B[i] = lab[2];
+    const Y = 0.299 * r + 0.587 * g + 0.114 * b, Cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b, Cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+    skin[i] = Y > 45 && Cb >= 80 && Cb <= 125 && Cr >= 136 && Cr <= 172 && r > g && r > b && r - Math.min(g, b) > 15 ? 1 : 0;
+  }
+  const Lb = boxBlur(L, w, hh, 1), Ab = boxBlur(A, w, hh, 1), Bb = boxBlur(B, w, hh, 1);
+  // Farbkontrast Zentrum ↔ Umgebung auf zwei Skalen: Objekte heben sich ab,
+  // große gleichförmige Flächen (Himmel, Sand, Wand) nicht.
+  const r1 = Math.max(3, Math.round(MAX * 0.06)), r2 = Math.max(6, Math.round(MAX * 0.16));
+  const L1 = boxBlur(L, w, hh, r1), A1 = boxBlur(A, w, hh, r1), B1 = boxBlur(B, w, hh, r1);
+  const L2 = boxBlur(L, w, hh, r2), A2 = boxBlur(A, w, hh, r2), B2 = boxBlur(B, w, hh, r2);
+  // Abstand zur Randfarbe – nur aussagekräftig, wenn der Rand einheitlich ist (z. B. Freisteller)
+  let bL = 0, bA = 0, bB = 0, bn = 0;
+  const bw = Math.max(1, Math.round(w * 0.06)), bh = Math.max(1, Math.round(hh * 0.06));
+  const isBorder = (xx, y) => xx < bw || xx >= w - bw || y < bh || y >= hh - bh;
+  for (let y = 0; y < hh; y++) for (let xx = 0; xx < w; xx++) if (isBorder(xx, y)) { const i = y * w + xx; bL += Lb[i]; bA += Ab[i]; bB += Bb[i]; bn++; }
+  bL /= bn; bA /= bn; bB /= bn;
+  let bVar = 0;
+  for (let y = 0; y < hh; y++) for (let xx = 0; xx < w; xx++) if (isBorder(xx, y)) { const i = y * w + xx; bVar += (Lb[i] - bL) ** 2 + (Ab[i] - bA) ** 2 + (Bb[i] - bB) ** 2; }
+  const borderUniform = clamp(1 - Math.sqrt(bVar / bn) / 18, 0, 1);
+  const col = new Float32Array(n), chroma = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const cs = 0.5 * Math.hypot(Lb[i] - L1[i], Ab[i] - A1[i], Bb[i] - B1[i]) + 0.5 * Math.hypot(Lb[i] - L2[i], Ab[i] - A2[i], Bb[i] - B2[i]);
+    const dB = Math.hypot(Lb[i] - bL, Ab[i] - bA, Bb[i] - bB);
+    col[i] = cs + 0.6 * borderUniform * dB;
+    chroma[i] = Math.hypot(Ab[i], Bb[i]);
+  }
+  const edge = boxBlur(sobel(L, w, hh), w, hh, Math.max(2, Math.round(MAX * 0.03)));
+  // Hautton als „Blob“: kompakte hautfarbene Flächen zählen, große gleichförmige
+  // Flächen (Sand, Holz, beige Wände) werden über den Vergleich mit einer großen
+  // Unschärfe herausgerechnet.
+  const skinS = boxBlur(skin, w, hh, 2), skinL = boxBlur(skin, w, hh, Math.max(4, Math.round(MAX * 0.14)));
+  const skinB = new Float32Array(n);
+  for (let i = 0; i < n; i++) skinB[i] = Math.max(0, skinS[i] - skinL[i]);
+  normalizeP(col); normalizeP(edge); normalizeP(chroma); normalizeP(skinB, 0.995);
+  const S = new Float32Array(n);
+  let mx = 0;
+  for (let y = 0; y < hh; y++) for (let xx = 0; xx < w; xx++) {
+    const i = y * w + xx;
+    const cx = (xx + 0.5) / w - 0.5, cy = (y + 0.5) / hh - 0.45;
+    const center = Math.exp(-(cx * cx + cy * cy) / (2 * 0.33 * 0.33));
+    const v = (0.36 * col[i] + 0.3 * edge[i] + 0.08 * chroma[i] + 0.9 * skinB[i]) * (0.55 + 0.45 * center);
+    S[i] = v; if (v > mx) mx = v;
+  }
+  for (let i = 0; i < n; i++) { const v = S[i] / (mx || 1); S[i] = Math.pow(Math.max(0, (v - 0.12) / 0.88), 1.4); }
+  return { w, h: hh, data: S };
+}
+/** Motivkarte inkl. Gesichter und manuellem Fokuspunkt, mit Integralbild. */
+function getSaliency(rec) {
+  if (!rec.salBase) rec.salBase = computeSaliencyBase(rec);
+  const meta = project && project.assets[rec.id];
+  const focus = meta && meta.focus ? meta.focus : null;
+  const key = JSON.stringify([focus, rec.faces || null]);
+  if (rec.sal && rec.salKey === key) return rec.sal;
+  const { w, h: hh } = rec.salBase;
+  const data = Float32Array.from(rec.salBase.data);
+  if (rec.faces && rec.faces.length) {
+    for (const f of rec.faces) {
+      const fx0 = (f.x - f.w * 0.3) * w, fx1 = (f.x + f.w * 1.3) * w, fy0 = (f.y - f.h * 0.5) * hh, fy1 = (f.y + f.h * 1.4) * hh;
+      for (let y = Math.max(0, Math.floor(fy0)); y < Math.min(hh, Math.ceil(fy1)); y++)
+        for (let x = Math.max(0, Math.floor(fx0)); x < Math.min(w, Math.ceil(fx1)); x++) data[y * w + x] += 1.4;
+    }
+  }
+  if (focus) {
+    const sg = 0.07 * Math.max(w, hh), fx = focus.x * w, fy = focus.y * hh;
+    for (let y = 0; y < hh; y++) for (let x = 0; x < w; x++) {
+      const dd = ((x + 0.5 - fx) ** 2 + (y + 0.5 - fy) ** 2) / (2 * sg * sg);
+      if (dd < 9) data[y * w + x] += 4 * Math.exp(-dd);
+    }
+  }
+  const W1 = w + 1;
+  const ii = new Float64Array(W1 * (hh + 1));
+  let total = 0, sx = 0, sy = 0;
+  for (let y = 0; y < hh; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      const v = data[y * w + x]; row += v; total += v; sx += v * (x + 0.5); sy += v * (y + 0.5);
+      ii[(y + 1) * W1 + x + 1] = ii[y * W1 + x + 1] + row;
+    }
+  }
+  const peak = Math.max(1e-6, percentile(data, 0.97));
+  rec.sal = { w, h: hh, data, ii, total: total || 1e-6, peak, cx: total ? sx / total : w / 2, cy: total ? sy / total : hh / 2 };
+  rec.salKey = key;
+  return rec.sal;
+}
+function salRect(sal, x0, y0, x1, y1) {
+  const W1 = sal.w + 1;
+  x0 = clamp(Math.round(x0), 0, sal.w); x1 = clamp(Math.round(x1), 0, sal.w);
+  y0 = clamp(Math.round(y0), 0, sal.h); y1 = clamp(Math.round(y1), 0, sal.h);
+  if (x1 <= x0 || y1 <= y0) return 0;
+  return sal.ii[y1 * W1 + x1] - sal.ii[y0 * W1 + x1] - sal.ii[y1 * W1 + x0] + sal.ii[y0 * W1 + x0];
+}
+/** Optionale Gesichtserkennung über die Shape Detection API (falls im Browser aktiv). */
+async function detectFaces(rec) {
+  if (rec.faces !== undefined) return rec.faces;
+  rec.faces = null;
+  if (typeof window.FaceDetector !== 'function') return null;
+  try {
+    const lv = rec.levels.find((l) => Math.max(l.w, l.h) >= 1000) || rec.levels[rec.levels.length - 1];
+    const det = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 8 });
+    const faces = await det.detect(lv.src);
+    rec.faces = faces.map((f) => ({ x: f.boundingBox.x / lv.w, y: f.boundingBox.y / lv.h, w: f.boundingBox.width / lv.w, h: f.boundingBox.height / lv.h }));
+  } catch (e) { rec.faces = null; }
+  return rec.faces;
+}
+
+/* ======================= 6  Dokumentmodell ======================= */
+/*
+  Project  { app, version, name, mode:'distribute'|'perImage', modeChosen,
+             formats:[Format], assets:{id:{id,role,name,mime,w,h,focus}},
+             imageOrder:[assetId], logoId, sets:[Set], stash:{mode:[Set]} }
+  Set      { id, name, imageId, assign:{formatId:assetId}, syncLogo, artboards:{formatId:Artboard} }
+  Artboard { formatId, w, h, layers:[Layer] (unten → oben), info }
+  Layer    { id, type:'image'|'logo'|'gradient'|'fill'|'text', name, role:'main'|'logo'|'logoGradient'|null,
+             visible, locked, opacity, x, y, w, h, auto, lockAspect, … typabhängige Felder }
+*/
+let project = null;
+function newProject() {
+  return { app: APP.fileTag, version: 1, name: 'Projekt', mode: 'distribute', modeChosen: false, formats: clone(templates), assets: {}, imageOrder: [], logoId: null, sets: [], stash: {} };
+}
+const fmtById = (id) => project.formats.find((f) => f.id === id);
+const activeFormats = () => project.formats.filter((f) => f.enabled);
+const setById = (id) => project.sets.find((s) => s.id === id);
+const imageIds = () => project.imageOrder.filter((id) => assetStore.has(id));
+const assetName = (id) => (project.assets[id] ? project.assets[id].name : '–');
+function nextSetName() {
+  const used = new Set(project.sets.map((s) => s.name));
+  for (let i = 1; ; i++) if (!used.has('Set' + i)) return 'Set' + i;
+}
+function layerDefaults(type, extra) {
+  return Object.assign({ id: uid('l'), type, name: '', role: null, visible: true, locked: false, opacity: 1, x: 0, y: 0, w: 100, h: 100, auto: false, lockAspect: false }, extra);
+}
+function newMainLayer(assetId, f) {
+  return layerDefaults('image', { name: 'Bild', role: 'main', assetId, x: 0, y: 0, w: f.width, h: f.height, content: { x: 0, y: 0, w: f.width, h: f.height }, auto: true });
+}
+function newLogoLayer(assetId, f) {
+  return layerDefaults('logo', { name: 'Logo', role: 'logo', assetId, x: 0, y: 0, w: 100, h: 100, content: { x: 0, y: 0, w: 100, h: 100 }, auto: true, lockAspect: true });
+}
+function gradientStopsFromSettings(color) {
+  const g = settings.gradient;
+  const c = color || g.color;
+  return [{ color: c, alpha: g.alpha1 / 100 }, { color: c, alpha: g.alpha2 / 100 }];
+}
+function newGradientLayer(f, role) {
+  return layerDefaults('gradient', {
+    name: role === 'logoGradient' ? 'Logo-Verlauf' : 'Verlauf', role, kind: 'linear', x: 0, y: 0, w: f.width, h: f.height,
+    p1: { x: 0, y: 0 }, p2: { x: f.width * 0.3, y: f.height * 0.3 }, rx: f.width * 0.2, ry: f.height * 0.2,
+    stops: gradientStopsFromSettings(), smooth: settings.gradient.smooth, auto: role === 'logoGradient', visible: role !== 'logoGradient',
+  });
+}
+function cloneLayer(L) { const c = clone(L); c.id = uid('l'); return c; }
+function cloneArtboard(ab) { const c = clone(ab); c.layers.forEach((l) => (l.id = uid('l'))); return c; }
+
+/** Bringt Sets und Artboards in Einklang mit Modus, Bildern, Logo und Formaten. */
+function ensureStructure() {
+  const imgs = imageIds();
+  if (!imgs.length) { project.sets = []; return; }
+  if (project.mode === 'distribute') {
+    if (!project.sets.length) project.sets.push({ id: uid('set'), name: 'Set1', imageId: null, assign: {}, syncLogo: true, artboards: {} });
+    project.sets.length = 1;
+    const s = project.sets[0];
+    for (const f of project.formats) if (!imgs.includes(s.assign[f.id])) s.assign[f.id] = imgs[0];
+  } else {
+    project.sets = project.sets.filter((s) => imgs.includes(s.imageId));
+    for (const id of imgs) {
+      if (!project.sets.some((s) => s.imageId === id)) project.sets.push({ id: uid('set'), name: nextSetName(), imageId: id, assign: {}, syncLogo: true, artboards: {} });
+    }
+    project.sets.sort((a, b) => imgs.indexOf(a.imageId) - imgs.indexOf(b.imageId));
+    for (const s of project.sets) for (const f of project.formats) if (!imgs.includes(s.assign[f.id])) s.assign[f.id] = s.imageId;
+  }
+  for (const s of project.sets) syncArtboards(s);
+}
+function syncArtboards(set) {
+  const ids = new Set(project.formats.map((f) => f.id));
+  for (const k of Object.keys(set.artboards)) if (!ids.has(k)) delete set.artboards[k];
+  for (const f of project.formats) {
+    let ab = set.artboards[f.id];
+    if (!ab || ab.w !== f.width || ab.h !== f.height) { set.artboards[f.id] = createArtboard(set, f); continue; }
+    let changed = false;
+    const want = set.assign[f.id];
+    let main = ab.layers.find((l) => l.role === 'main');
+    if (want && !main) { ab.layers.unshift(newMainLayer(want, f)); changed = true; }
+    else if (main && want && main.assetId !== want) { replaceLayerAsset(main, want); changed = true; }
+    const logo = ab.layers.find((l) => l.role === 'logo');
+    const wantLogo = f.hasLogo && project.logoId && assetStore.has(project.logoId);
+    if (wantLogo && !logo) {
+      if (!ab.layers.some((l) => l.role === 'logoGradient')) ab.layers.push(newGradientLayer(f, 'logoGradient'));
+      ab.layers.push(newLogoLayer(project.logoId, f));
+      changed = true;
+    } else if (wantLogo && logo.assetId !== project.logoId) { replaceLayerAsset(logo, project.logoId); changed = true; }
+    else if (!wantLogo && (logo || ab.layers.some((l) => l.role === 'logoGradient'))) {
+      ab.layers = ab.layers.filter((l) => l.role !== 'logo' && l.role !== 'logoGradient'); changed = true;
+    }
+    const before = ab.layers.length;
+    ab.layers = ab.layers.filter((l) => !(l.type === 'image' || l.type === 'logo') || assetStore.has(l.assetId));
+    if (ab.layers.length !== before) changed = true;
+    if (changed) autoLayout(set, ab, f);
+  }
+}
+function createArtboard(set, f) {
+  const ab = { formatId: f.id, w: f.width, h: f.height, layers: [], info: {} };
+  const img = set.assign[f.id];
+  if (img && assetStore.has(img)) ab.layers.push(newMainLayer(img, f));
+  if (f.hasLogo && project.logoId && assetStore.has(project.logoId)) {
+    ab.layers.push(newGradientLayer(f, 'logoGradient'));
+    ab.layers.push(newLogoLayer(project.logoId, f));
+  }
+  autoLayout(set, ab, f);
+  return ab;
+}
+/** Bild einer Ebene austauschen wie „Inhalt ersetzen“: Position, Größe und Ausschnitt bleiben. */
+function replaceLayerAsset(L, newId) {
+  const rec = assetStore.get(newId);
+  L.assetId = newId;
+  if (!rec) return;
+  if (L.type === 'logo') {
+    const li = getLogoInfo(rec);
+    const ar = (li.trim.w * rec.w) / (li.trim.h * rec.h);
+    let w = L.w, hh = w / ar;
+    if (hh > L.h) { hh = L.h; w = hh * ar; }
+    L.w = w; L.h = hh;
+    setLogoContent(L, li);
+  } else {
+    const c = L.content;
+    const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+    const s = Math.max(c.w / rec.w, c.h / rec.h);
+    L.content = { x: cx - (rec.w * s) / 2, y: cy - (rec.h * s) / 2, w: rec.w * s, h: rec.h * s };
+  }
+}
+function setLogoContent(L, li) {
+  const cw = L.w / li.trim.w, ch = L.h / li.trim.h;
+  L.content = { x: -li.trim.x * cw, y: -li.trim.y * ch, w: cw, h: ch };
+}
+/** Bildschärfe: Faktor > 1 bedeutet Hochskalierung (Exportpixel je Quellpixel). */
+function layerUpscale(L) {
+  if (!(L.type === 'image' || L.type === 'logo')) return 0;
+  const rec = assetStore.get(L.assetId);
+  if (!rec || rec.isSvg) return 0;
+  return L.content.w / rec.w;
+}
+function artboardWarnings(set, f) {
+  const ab = set.artboards[f.id];
+  const out = [];
+  if (!ab) return out;
+  const tol = 1 + (settings.upscaleTolerance || 0) / 100;
+  for (const L of ab.layers) {
+    if (!L.visible) continue;
+    const up = layerUpscale(L);
+    if (up > tol) {
+      const rec = assetStore.get(L.assetId);
+      out.push({ kind: 'upscale', layerId: L.id, factor: up, text: `${L.name || 'Bild'} wird auf ${Math.round(up * 100)} % hochskaliert (Quelle ${rec.w} × ${rec.h} px)` });
+    }
+  }
+  const main = ab.layers.find((l) => l.role === 'main');
+  if (!main && !ab.layers.some((l) => l.visible && (l.type === 'image' || l.type === 'fill'))) out.push({ kind: 'empty', text: 'Kein Bild in diesem Format' });
+  if (main && main.visible) {
+    const x0 = main.x + Math.max(0, main.content.x), y0 = main.y + Math.max(0, main.content.y);
+    const x1 = main.x + Math.min(main.w, main.content.x + main.content.w), y1 = main.y + Math.min(main.h, main.content.y + main.content.h);
+    if (x0 > 0.5 || y0 > 0.5 || x1 < f.width - 0.5 || y1 < f.height - 0.5) out.push({ kind: 'gap', layerId: main.id, text: 'Das Bild füllt das Format nicht vollständig aus' });
+  }
+  if (f.hasLogo && !project.logoId) out.push({ kind: 'nologo', text: 'Logo fehlt (Format mit Logo)' });
+  return out;
+}
+
+/* ======================= 7  Automatik ======================= */
+function logoMargin(f) { const s = settings.logo; return s.marginUnit === '%' ? (f.width * s.margin) / 100 : s.margin; }
+/** Logo oben links: Querformat bis Max-Breite × Max-Höhe, sonst 50 % davon. */
+function computeLogoRect(f, ar) {
+  const s = settings.logo;
+  const m = logoMargin(f);
+  let maxW = (f.width * s.maxWidthPct) / 100, maxH = (f.height * s.maxHeightPct) / 100;
+  if (ar < s.landscapeFrom) { maxW *= s.smallFactor / 100; maxH *= s.smallFactor / 100; }
+  let w = maxW, hh = w / ar;
+  if (hh > maxH) { hh = maxH; w = hh * ar; }
+  return { x: m, y: m, w, h: hh };
+}
+function placeLogo(L, f) {
+  const rec = assetStore.get(L.assetId);
+  if (!rec) return;
+  const li = getLogoInfo(rec);
+  const ar = (li.trim.w * rec.w) / (li.trim.h * rec.h);
+  Object.assign(L, computeLogoRect(f, ar));
+  setLogoContent(L, li);
+}
+/** Ausschnitt (cover) so wählen, dass möglichst viel Motiv im Bild bleibt,
+    nichts Wichtiges an der Kante zerschnitten wird und das Logo frei bleibt. */
+function bestCoverContent(rec, W, H, avoid) {
+  const s = Math.max(W / rec.w, H / rec.h);
+  const cw = rec.w * s, ch = rec.h * s;
+  let ox = (W - cw) / 2, oy = (H - ch) / 2;
+  const freeX = cw - W > 0.5, freeY = ch - H > 0.5;
+  if (!freeX && !freeY) return { x: ox, y: oy, w: cw, h: ch };
+  const sal = getSaliency(rec);
+  const m = sal.w / cw;
+  const ww = W * m, wh = H * m;
+  const range = freeX ? cw - W : ch - H;
+  const steps = Math.max(1, Math.min(400, Math.round(range * m * 2)));
+  const e = Math.max(1.5, (freeX ? ww : wh) * 0.035);
+  // Dichte (Mittelwert je Kartenpixel) im Randstreifen relativ zur Motivspitze:
+  // 1 = Schnitt mitten durchs Hauptmotiv, 0 = Schnitt durch leeren Hintergrund.
+  // Gewertet wird der dichteste von 10 Abschnitten des Streifens (ein Gesicht
+  // ist schmal im Verhältnis zur ganzen Bildbreite).
+  const dens = (x0, y0, x1, y1) => {
+    const horiz = x1 - x0 > y1 - y0, k = 10;
+    let mx = 0;
+    for (let j = 0; j < k; j++) {
+      const a = horiz ? [x0 + ((x1 - x0) * j) / k, y0, x0 + ((x1 - x0) * (j + 1)) / k, y1] : [x0, y0 + ((y1 - y0) * j) / k, x1, y0 + ((y1 - y0) * (j + 1)) / k];
+      const area = Math.max(1, (a[2] - a[0]) * (a[3] - a[1]));
+      mx = Math.max(mx, salRect(sal, a[0], a[1], a[2], a[3]) / area);
+    }
+    return Math.min(1.5, mx / sal.peak);
+  };
+  let best = -Infinity, bestOff = range / 2;
+  for (let i = 0; i <= steps; i++) {
+    const off = range * (i / steps);
+    const wx = freeX ? off * m : 0, wy = freeY ? off * m : 0;
+    const inside = salRect(sal, wx, wy, wx + ww, wy + wh) / sal.total;
+    let cover = 0;
+    for (const z of avoid || []) cover += salRect(sal, wx + z.x * m, wy + z.y * m, wx + (z.x + z.w) * m, wy + (z.y + z.h) * m) / sal.total;
+    // Schnitt durch das Motiv an der Kante bestrafen; oben (Köpfe!) stärker als unten.
+    const cut = freeX
+      ? 0.25 * (dens(wx, wy, wx + e, wy + wh) + dens(wx + ww - e, wy, wx + ww, wy + wh))
+      : 0.4 * dens(wx, wy, wx + ww, wy + e) + 0.15 * dens(wx, wy + wh - e, wx + ww, wy + wh);
+    const centerDist = freeX ? Math.abs(sal.cx - (wx + ww / 2)) / ww : Math.abs(sal.cy - (wy + wh / 2)) / wh;
+    const score = inside - 0.8 * cover - cut - 0.06 * centerDist;
+    if (score > best + 1e-9) { best = score; bestOff = off; }
+  }
+  if (freeX) ox = -bestOff; else oy = -bestOff;
+  return { x: ox, y: oy, w: cw, h: ch };
+}
+function placeMain(L, f, ab) {
+  const rec = assetStore.get(L.assetId);
+  if (!rec) return;
+  L.x = 0; L.y = 0; L.w = f.width; L.h = f.height;
+  const avoid = [];
+  for (const o of ab.layers) {
+    if (o === L || !o.visible || o.type !== 'logo') continue;
+    const pad = Math.min(o.w, o.h) * 0.35;
+    avoid.push({ x: o.x - pad, y: o.y - pad, w: o.w + 2 * pad, h: o.h + 2 * pad });
+  }
+  L.content = bestCoverContent(rec, f.width, f.height, avoid);
+}
+/** Standard-Verlauf hinter dem Logo: aus der Ecke oben links, Isolinien parallel
+    zur Diagonale der Logo-Box, sodass das Logo im deckenden Bereich liegt. */
+function logoGradientGeometry(f, logo, reach = 0.45) {
+  const X = Math.max(1, logo.x + logo.w), Y = Math.max(1, logo.y + logo.h);
+  let vx = 1 / X, vy = 1 / Y; const n = Math.hypot(vx, vy); vx /= n; vy /= n;
+  const proj = X * vx + Y * vy;
+  const len = proj / reach;
+  return { p1: { x: 0, y: 0 }, p2: { x: vx * len, y: vy * len }, rx: (logo.w / 2 + logo.x) * 1.5, ry: (logo.h / 2 + logo.y) * 1.7 };
+}
+/** Lesbarkeits-Check des Logo-Hintergrunds. */
+function analyzeReadability(ab, logo, gradOverride) {
+  const rec = assetStore.get(logo.assetId);
+  if (!rec) return null;
+  const li = getLogoInfo(rec);
+  const SW = 140, sc = SW / Math.max(1, logo.w), SH = clamp(Math.round(logo.h * sc), 6, 400);
+  const bg = makeCanvas(SW, SH), bx = ctx2d(bg, { willReadFrequently: true });
+  bx.fillStyle = settings.export.jpegBg || '#fff'; bx.fillRect(0, 0, SW, SH);
+  bx.setTransform(sc, 0, 0, sc, -logo.x * sc, -logo.y * sc);
+  for (const L of ab.layers) {
+    if (L === logo || L.id === logo.id) break;
+    if (L.role === 'logoGradient') { if (gradOverride) drawLayer(bx, gradOverride, sc); continue; }
+    if (L.visible) drawLayer(bx, L, sc);
+  }
+  const lg = makeCanvas(SW, SH), lx = ctx2d(lg, { willReadFrequently: true });
+  lx.setTransform(sc, 0, 0, sc, -logo.x * sc, -logo.y * sc);
+  drawLayer(lx, Object.assign({}, logo, { opacity: 1, visible: true }), sc);
+  const bd = bx.getImageData(0, 0, SW, SH).data, ld = lx.getImageData(0, 0, SW, SH).data;
+  const n = SW * SH;
+  const Lstar = new Float32Array(n);
+  const contr = [];
+  let sum = 0, sum2 = 0;
+  for (let i = 0; i < n; i++) {
+    const r = bd[i * 4], g = bd[i * 4 + 1], b = bd[i * 4 + 2];
+    const Y = relLum(r, g, b);
+    const ls = Y > 0.008856 ? 116 * Math.cbrt(Y) - 16 : 903.3 * Y;
+    Lstar[i] = ls; sum += ls; sum2 += ls * ls;
+    if (ld[i * 4 + 3] > 128) contr.push(contrastRatio(Y, li.lum));
+  }
+  const mean = sum / n, std = Math.sqrt(Math.max(0, sum2 / n - mean * mean));
+  const ed = sobel(Lstar, SW, SH);
+  let es = 0, ec = 0;
+  for (let y = 1; y < SH - 1; y++) for (let x = 1; x < SW - 1; x++) { es += ed[y * SW + x]; ec++; }
+  const edgeMean = ec ? es / ec / 8 : 0;
+  contr.sort((a, b) => a - b);
+  const p10 = contr.length ? contr[Math.floor(contr.length * 0.1)] : 21;
+  const busy = clamp(0.5 * Math.min(1, std / 28) + 0.5 * Math.min(1, edgeMean / 9), 0, 1);
+  return { applicable: li.hasAlpha, contrast: p10, busy, std, edgeMean, logoLum: li.lum, bgLum: mean };
+}
+function placeGradient(G, f, ab) {
+  const logo = ab.layers.find((l) => l.role === 'logo');
+  ab.info = ab.info || {};
+  if (!logo) { G.visible = false; ab.info.readability = null; return; }
+  const rd = analyzeReadability(ab, logo, null);
+  const rs = settings.readability;
+  const need = !!rd && rd.applicable && rs.enabled && (rd.contrast < rs.minContrast || rd.busy * 100 > rs.maxBusy);
+  const color = settings.gradient.autoColor ? (rd && rd.logoLum < 0.36 ? '#ffffff' : '#000000') : settings.gradient.color;
+  G.stops = gradientStopsFromSettings(color);
+  G.smooth = settings.gradient.smooth;
+  G.x = 0; G.y = 0; G.w = f.width; G.h = f.height;
+  let geo = logoGradientGeometry(f, logo);
+  let after = null;
+  if (need) {
+    for (const reach of [0.45, 0.36, 0.28]) {
+      geo = logoGradientGeometry(f, logo, reach);
+      Object.assign(G, geo);
+      after = analyzeReadability(ab, logo, Object.assign({}, G, { visible: true }));
+      if (after && after.contrast >= rs.minContrast) break;
+    }
+  }
+  Object.assign(G, geo);
+  G.visible = need;
+  ab.info.readability = rd ? { contrast: round2(rd.contrast), busy: round2(rd.busy), need, applicable: rd.applicable, after: after ? round2(after.contrast) : null, color } : null;
+}
+/** Automatik für ein Artboard. Überschreibt nur Ebenen mit auto=true (oder alle bei force). */
+function autoLayout(set, ab, f, force = false) {
+  const logo = ab.layers.find((l) => l.role === 'logo');
+  const main = ab.layers.find((l) => l.role === 'main');
+  const grad = ab.layers.find((l) => l.role === 'logoGradient');
+  if (force) for (const L of [logo, main, grad]) if (L) L.auto = true;
+  if (logo && logo.auto) placeLogo(logo, f);
+  if (main && main.auto) placeMain(main, f, ab);
+  if (grad && grad.auto) placeGradient(grad, f, ab);
+}
+function relayoutAll(force = false) {
+  for (const s of project.sets) for (const f of project.formats) { const ab = s.artboards[f.id]; if (ab) autoLayout(s, ab, f, force); }
+}
+
+/* ======================= 8  Renderer ======================= */
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return [0, 0, 0];
+  const v = parseInt(m[1], 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+const rgbToHex = (r, g, b) => '#' + [r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+const rgba = (hex, a) => { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},${b},${clamp(a, 0, 1)})`; };
+function addStops(grad, stops, smooth) {
+  const [a, b] = stops;
+  const ca = hexToRgb(a.color), cb = hexToRgb(b.color);
+  const n = smooth ? 12 : 1;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const e = smooth ? t * t * (3 - 2 * t) : t;
+    const c = [0, 1, 2].map((k) => lerp(ca[k], cb[k], e));
+    grad.addColorStop(t, `rgba(${c[0]},${c[1]},${c[2]},${lerp(a.alpha, b.alpha, e)})`);
+  }
+}
+/** Zeichnet eine Ebene in Exportkoordinaten. `scale` = Gerätepixel je Exportpixel (für die Stufenwahl). */
+function drawLayer(ctx, L, scale = 1) {
+  if (L.opacity <= 0) return;
+  ctx.save();
+  ctx.globalAlpha *= clamp(L.opacity, 0, 1);
+  ctx.beginPath(); ctx.rect(L.x, L.y, L.w, L.h); ctx.clip();
+  switch (L.type) {
+    case 'image': case 'logo': {
+      const rec = assetStore.get(L.assetId);
+      if (!rec) break;
+      const src = pickLevel(rec, Math.abs(L.content.w * scale));
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, L.x + L.content.x, L.y + L.content.y, L.content.w, L.content.h);
+      break;
+    }
+    case 'gradient': {
+      if (L.kind === 'radial') {
+        const rx = Math.max(0.5, Math.abs(L.rx)), ry = Math.max(0.5, Math.abs(L.ry));
+        ctx.translate(L.p1.x, L.p1.y); ctx.scale(1, ry / rx);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+        addStops(g, L.stops, L.smooth);
+        ctx.fillStyle = g;
+        ctx.fillRect(L.x - L.p1.x, (L.y - L.p1.y) * (rx / ry), L.w, L.h * (rx / ry));
+      } else {
+        const g = ctx.createLinearGradient(L.p1.x, L.p1.y, L.p2.x, L.p2.y);
+        addStops(g, L.stops, L.smooth);
+        ctx.fillStyle = g; ctx.fillRect(L.x, L.y, L.w, L.h);
+      }
+      break;
+    }
+    case 'fill': ctx.fillStyle = L.color || '#000'; ctx.fillRect(L.x, L.y, L.w, L.h); break;
+    case 'text': drawTextLayer(ctx, L); break;
+  }
+  ctx.restore();
+}
+function textFont(L) { return `${L.italic ? 'italic ' : ''}${L.weight || 700} ${L.size}px ${L.font || 'Arial, Helvetica, sans-serif'}`; }
+function wrapText(ctx, text, maxW) {
+  const out = [];
+  for (const para of String(text || '').split('\n')) {
+    const words = para.split(/\s+/); let line = '';
+    for (const w of words) {
+      const test = line ? line + ' ' + w : w;
+      if (ctx.measureText(test).width > maxW && line) { out.push(line); line = w; } else line = test;
+    }
+    out.push(line);
+  }
+  return out;
+}
+function drawTextLayer(ctx, L) {
+  ctx.font = textFont(L); ctx.fillStyle = L.color || '#fff'; ctx.textBaseline = 'top';
+  const lh = L.size * (L.lineHeight || 1.2);
+  const lines = wrapText(ctx, L.text, L.w);
+  lines.forEach((ln, i) => {
+    const tw = ctx.measureText(ln).width;
+    const x = L.align === 'center' ? L.x + (L.w - tw) / 2 : L.align === 'right' ? L.x + L.w - tw : L.x;
+    ctx.fillText(ln, x, L.y + i * lh + (lh - L.size) / 2);
+  });
+}
+function drawArtboard(ctx, ab, scale = 1, opts = {}) {
+  for (const L of ab.layers) {
+    if (opts.stopAt && L.id === opts.stopAt) break;
+    if (!L.visible || (opts.skip && opts.skip(L))) continue;
+    drawLayer(ctx, L, scale);
+  }
+}
+/** Rendert ein Artboard in exakter Zielauflösung. */
+function renderArtboardFull(ab, f, type) {
+  const c = makeCanvas(f.width, f.height);
+  const x = ctx2d(c);
+  if (type === 'jpeg') { x.fillStyle = settings.export.jpegBg || '#fff'; x.fillRect(0, 0, f.width, f.height); }
+  drawArtboard(x, ab, 1);
+  return c;
+}
+function canvasToBlob(c, type, quality) {
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Export fehlgeschlagen'))), type === 'png' ? 'image/png' : 'image/jpeg', type === 'png' ? undefined : quality));
+}
+function renderThumb(canvas, ab, f, cssW, cssH) {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr);
+  canvas.style.width = cssW + 'px'; canvas.style.height = cssH + 'px';
+  const x = ctx2d(canvas);
+  const sc = (cssW * dpr) / f.width;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, canvas.width, canvas.height);
+  x.setTransform(sc, 0, 0, sc, 0, 0);
+  if (ab) drawArtboard(x, ab, sc);
+}
+
+/* ======================= 9  Rückgängig/Wiederholen ======================= */
+const History = {
+  undo: [], redo: [], max: 200, pending: null, dirty: false,
+  snap() { return JSON.stringify(project); },
+  begin() { if (this.pending == null) this.pending = this.snap(); },
+  commit() {
+    if (this.pending == null) return false;
+    const before = this.pending; this.pending = null;
+    if (this.snap() === before) return false;
+    this.undo.push(before); if (this.undo.length > this.max) this.undo.shift();
+    this.redo.length = 0; this.dirty = true;
+    UI.onHistory();
+    return true;
+  },
+  cancel() { if (this.pending != null) { project = JSON.parse(this.pending); this.pending = null; } },
+  change(fn) { this.begin(); try { fn(); } finally { this.commit(); } UI.refresh(); },
+  doUndo() {
+    if (this.pending != null) this.commit();
+    const s = this.undo.pop(); if (!s) return;
+    this.redo.push(this.snap()); project = JSON.parse(s); this.dirty = true; UI.afterRestore();
+  },
+  doRedo() {
+    const s = this.redo.pop(); if (!s) return;
+    this.undo.push(this.snap()); project = JSON.parse(s); this.dirty = true; UI.afterRestore();
+  },
+  reset() { this.undo.length = 0; this.redo.length = 0; this.pending = null; this.dirty = false; },
+};
+
+/* ======================= 10  Export & ZIP ======================= */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+/** Minimaler ZIP-Schreiber (Methode „Stored“ – JPEG/PNG sind bereits komprimiert). */
+function makeZip(entries) {
+  const enc = new TextEncoder();
+  const d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const parts = [], central = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = enc.encode(e.name);
+    const data = e.data || new Uint8Array(0);
+    const crc = data.length ? crc32(data) : 0;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+    lh.setUint16(10, time, true); lh.setUint16(12, date, true); lh.setUint32(14, crc, true);
+    lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(lh.buffer, name, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
+    ch.setUint16(12, time, true); ch.setUint16(14, date, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true);
+    ch.setUint16(30, 0, true); ch.setUint16(32, 0, true); ch.setUint16(34, 0, true); ch.setUint16(36, 0, true);
+    ch.setUint32(38, e.dir ? 0x10 : 0, true); ch.setUint32(42, offset, true);
+    central.push(ch.buffer, name);
+    offset += 30 + name.length + data.length;
+  }
+  const cdSize = central.reduce((a, b) => a + b.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(4, 0, true); end.setUint16(6, 0, true);
+  end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true); end.setUint16(20, 0, true);
+  return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+}
+const cleanName = (v) => String(v == null ? '' : v).trim().replace(/\s+/g, '-').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '');
+const PLACEHOLDERS = ['Set', 'Nr', 'Formatname', 'Bild', 'Breite', 'Hoehe', 'Projekt', 'Datum', 'ext'];
+function fileNameFor(set, f, type, pattern) {
+  const ext = type === 'png' ? 'png' : 'jpg';
+  const d = new Date();
+  const vars = {
+    Set: set.name, Nr: f.nr, Formatname: f.name, Bild: baseName(assetName(set.assign[f.id])), Breite: f.width, Hoehe: f.height, Höhe: f.height,
+    Projekt: project.name, Datum: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+  };
+  let name = String(pattern || settings.export.pattern || DEFAULT_SETTINGS.export.pattern)
+    .replace(/\{([A-Za-zÄÖÜäöüß]+)\}/g, (m, k) => (k === 'ext' ? ext : k in vars ? cleanName(vars[k]) : m))
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '');
+  if (!/\.(jpe?g|png)$/i.test(name)) name += '.' + ext;
+  return name || 'export.' + ext;
+}
+function uniqueName(name, used) {
+  if (!used.has(name)) { used.add(name); return name; }
+  const m = /^(.*?)(\.[^.]+)?$/.exec(name);
+  for (let i = 2; ; i++) { const n = `${m[1]}-${i}${m[2] || ''}`; if (!used.has(n)) { used.add(n); return n; } }
+}
+/** Liste der Exportaufträge: scope = 'all' | 'set' | 'one'. */
+function exportJobs(scope, setId, formatId) {
+  const jobs = [];
+  const sets = scope === 'all' ? project.sets : project.sets.filter((s) => s.id === setId);
+  for (const s of sets) for (const f of activeFormats()) {
+    if (scope === 'one' && f.id !== formatId) continue;
+    if (s.artboards[f.id]) jobs.push({ set: s, f, ab: s.artboards[f.id] });
+  }
+  return jobs;
+}
+async function runExport(scope, setId, formatId, onProgress) {
+  const type = settings.export.type, q = settings.export.quality / 100;
+  const jobs = exportJobs(scope, setId, formatId);
+  if (!jobs.length) throw new Error('Nichts zu exportieren');
+  if (jobs.length === 1 && scope === 'one') {
+    const j = jobs[0];
+    const blob = await canvasToBlob(renderArtboardFull(j.ab, j.f, type), type, q);
+    downloadBlob(blob, fileNameFor(j.set, j.f, type));
+    return { count: 1, bytes: blob.size };
+  }
+  const entries = [];
+  const usedDirs = new Set();
+  const dirOf = new Map();
+  const usedNames = new Map();
+  let bytes = 0;
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    onProgress && onProgress(i, jobs.length, j);
+    await nextFrame();
+    const blob = await canvasToBlob(renderArtboardFull(j.ab, j.f, type), type, q);
+    bytes += blob.size;
+    let dir = '';
+    if (scope === 'all') {
+      if (!dirOf.has(j.set.id)) { const dn = uniqueName(cleanName(j.set.name) || 'Set', usedDirs); dirOf.set(j.set.id, dn); entries.push({ name: dn + '/', dir: true }); }
+      dir = dirOf.get(j.set.id) + '/';
+    }
+    if (!usedNames.has(dir)) usedNames.set(dir, new Set());
+    entries.push({ name: dir + uniqueName(fileNameFor(j.set, j.f, type), usedNames.get(dir)), data: new Uint8Array(await blob.arrayBuffer()) });
+  }
+  onProgress && onProgress(jobs.length, jobs.length, null);
+  const zipName = scope === 'all' ? (cleanName(project.name) || 'Export') + '.zip' : (cleanName(jobs[0].set.name) || 'Set') + '.zip';
+  downloadBlob(makeZip(entries), zipName);
+  return { count: jobs.length, bytes };
+}
+
+/* ======================= 11  Oberfläche ======================= */
+const UI = {
+  view: 'empty', setId: null, formatId: null,
+  _parts: new Set(), _raf: 0,
+  refresh(...parts) {
+    if (!parts.length) parts = ['top', 'left', 'center', 'right'];
+    parts.forEach((p) => this._parts.add(p));
+    if (!this._raf) this._raf = requestAnimationFrame(() => this.flush());
+  },
+  flush() {
+    this._raf = 0;
+    const p = this._parts; this._parts = new Set();
+    this.validate();
+    if (p.has('top')) renderTopbar();
+    if (p.has('left')) renderLeft();
+    if (p.has('center')) renderCenter();
+    if (p.has('right')) renderRight();
+  },
+  validate() {
+    const hasImgs = imageIds().length > 0;
+    if (!hasImgs) this.view = 'empty';
+    else if (this.view === 'empty') this.view = 'overview';
+    if (this.view === 'editor') {
+      const s = setById(this.setId), f = s && fmtById(this.formatId);
+      if (!s || !f || !s.artboards[f.id]) {
+        const s2 = s || project.sets[0], f2 = activeFormats()[0];
+        if (s2 && f2 && s2.artboards[f2.id]) { this.setId = s2.id; this.formatId = f2.id; } else this.view = 'overview';
+      }
+    }
+  },
+  show(view, setId, formatId) {
+    this.view = view;
+    if (setId) this.setId = setId;
+    if (formatId) this.formatId = formatId;
+    this.refresh();
+  },
+  onHistory() { renderHistoryButtons(); },
+  afterRestore() { if (typeof Editor !== 'undefined') Editor.afterRestore(); this.refresh(); },
+};
+function curSet() { return setById(UI.setId) || project.sets[0]; }
+
+/* ---------- Kopfleiste ---------- */
+function buildTopbar() {
+  $('#brandMark').append(icon('frame'));
+  const pn = $('#projectName');
+  pn.addEventListener('change', () => { const v = pn.value.trim() || 'Projekt'; History.change(() => { project.name = v; }); });
+  pn.addEventListener('keydown', (e) => { if (e.key === 'Enter') pn.blur(); });
+  $('#tbImport').append(
+    h('button', { class: 'btn', title: 'Bilder hinzufügen (JPG, PNG, WebP)', onClick: () => $('#fileImages').click() }, icon('image'), 'Bilder'),
+    h('button', { class: 'btn', title: 'Logo hinzufügen oder ersetzen (SVG, PNG …)', onClick: () => $('#fileLogo').click() }, icon('logo'), 'Logo'),
+  );
+  $('#tbHistory').append(
+    h('button', { class: 'ib', id: 'btnUndo', title: 'Rückgängig (Strg+Z)', onClick: () => History.doUndo() }, icon('undo')),
+    h('button', { class: 'ib', id: 'btnRedo', title: 'Wiederholen (Strg+Umschalt+Z)', onClick: () => History.doRedo() }, icon('redo')),
+  );
+  $('#tbRight').append(
+    h('button', { class: 'btn ghost', id: 'btnProject', onClick: (e) => openProjectMenu(e.currentTarget) }, icon('folder'), 'Projekt', icon('down')),
+    h('button', { class: 'btn ghost', onClick: () => openFormatsDialog() }, icon('grid'), 'Formate'),
+    h('button', { class: 'btn ghost', id: 'btnSettings', onClick: () => typeof openSettingsDialog === 'function' && openSettingsDialog() }, icon('gear'), 'Einstellungen'),
+    h('button', { class: 'btn primary', id: 'btnExport', onClick: () => openExportDialog(UI.view === 'editor' ? 'one' : 'all') }, icon('download'), 'Exportieren'),
+  );
+}
+function renderTopbar() {
+  const pn = $('#projectName');
+  if (document.activeElement !== pn) pn.value = project.name;
+  const mw = $('#modeWrap'); mw.innerHTML = '';
+  const n = imageIds().length;
+  mw.append(h('div', { class: 'seg', title: n < 2 ? 'Relevant, sobald mehrere Bilder geladen sind' : 'Wie sollen mehrere Bilder verwendet werden?' },
+    h('button', { class: project.mode === 'distribute' ? 'on' : '', onClick: () => switchMode('distribute') }, 'Ein Set'),
+    h('button', { class: project.mode === 'perImage' ? 'on' : '', onClick: () => switchMode('perImage') }, 'Ein Set pro Bild'),
+  ));
+  $('#btnSettings').hidden = typeof openSettingsDialog !== 'function';
+  $('#btnExport').disabled = !project.sets.length;
+  renderHistoryButtons();
+}
+function renderHistoryButtons() {
+  const u = $('#btnUndo'), r = $('#btnRedo');
+  if (u) u.disabled = !History.undo.length;
+  if (r) r.disabled = !History.redo.length;
+}
+function openMenu(anchor, items) {
+  closeMenu();
+  const m = h('div', { class: 'menu', id: 'menu' });
+  for (const it of items) {
+    if (it === '-') { m.append(h('hr')); continue; }
+    m.append(h('button', { disabled: it.disabled, onClick: () => { closeMenu(); it.action(); } }, it.icon ? icon(it.icon) : null, it.label, it.key ? h('span', { class: 'k' }, it.key) : null));
+  }
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect();
+  const mw = m.offsetWidth;
+  m.style.left = Math.min(window.innerWidth - mw - 8, r.left) + 'px';
+  m.style.top = r.bottom + 4 + 'px';
+  setTimeout(() => document.addEventListener('pointerdown', menuOutside, true), 0);
+}
+function menuOutside(e) { const m = $('#menu'); if (m && !m.contains(e.target)) closeMenu(); }
+function closeMenu() { const m = $('#menu'); if (m) m.remove(); document.removeEventListener('pointerdown', menuOutside, true); }
+function openProjectMenu(anchor) {
+  const items = [{ label: 'Neues Projekt', icon: 'file', action: () => newProjectAction() }];
+  if (typeof saveProjectFile === 'function') {
+    items.push({ label: 'Projekt öffnen …', icon: 'folder', key: 'Strg+O', action: () => $('#fileProject').click() });
+    items.push({ label: 'Projekt speichern', icon: 'save', key: 'Strg+S', disabled: !imageIds().length, action: () => saveProjectFile() });
+  }
+  openMenu(anchor, items);
+}
+async function newProjectAction() {
+  if (History.dirty && imageIds().length && !(await confirmDialog('Neues Projekt beginnen? Nicht gespeicherte Änderungen gehen verloren.', 'Neues Projekt'))) return;
+  project = newProject(); History.reset(); assetStore.clear();
+  UI.show('empty');
+}
+
+/* ---------- Dialoge ---------- */
+function modal({ title, body, foot, wide, onClose, closable = true }) {
+  const back = h('div', { class: 'modal-back' });
+  const box = h('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' });
+  const close = (val) => { back.remove(); document.removeEventListener('keydown', onKey, true); onClose && onClose(val); };
+  const onKey = (e) => { if (e.key === 'Escape' && closable) { e.stopPropagation(); e.preventDefault(); close(null); } };
+  box.append(h('div', { class: 'modal-head' }, h('h2', null, title), closable ? h('button', { class: 'ib', title: 'Schließen (Esc)', onClick: () => close(null) }, icon('x')) : null));
+  const bodyEl = h('div', { class: 'modal-body' }, body);
+  box.append(bodyEl);
+  const footEl = h('div', { class: 'modal-foot' }, foot || []);
+  if (foot) box.append(footEl);
+  back.append(box);
+  back.addEventListener('pointerdown', (e) => { if (e.target === back && closable) close(null); });
+  document.addEventListener('keydown', onKey, true);
+  document.body.append(back);
+  return { close, box, body: bodyEl, foot: footEl };
+}
+function confirmDialog(text, okLabel = 'OK', danger = false) {
+  return new Promise((resolve) => {
+    let m;
+    m = modal({
+      title: 'Bitte bestätigen', body: h('p', { style: { margin: '4px 0 8px' } }, text), onClose: (v) => resolve(!!v),
+      foot: [h('div', { class: 'spacer' }), h('button', { class: 'btn', onClick: () => m.close(false) }, 'Abbrechen'),
+        h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onClick: () => m.close(true) }, okLabel)],
+    });
+    setTimeout(() => $('.btn.primary,.btn.danger', m.box)?.focus(), 0);
+  });
+}
+function askMode(count) {
+  return new Promise((resolve) => {
+    let m;
+    const card = (mode, title, text, pic) => h('button', { class: 'choice', onClick: () => m.close(mode) }, h('div', { class: 'pic' }, pic), h('b', null, title), h('span', null, text));
+    const bar = (cls, w) => h('i', { class: cls, style: { width: w + 'px' } });
+    m = modal({
+      title: `${count} Bilder – wie sollen sie verwendet werden?`,
+      body: [
+        h('div', { class: 'choice-cards' },
+          card('distribute', 'Ein Set, Bilder verteilen', 'Alle Formate bilden ein Set. Du legst pro Format fest, welches Bild hineinkommt (Auswahl unter jeder Kachel oder Bild auf die Kachel ziehen).', [bar('a', 30), bar('b', 22), bar('a', 40), bar('c', 26)]),
+          card('perImage', 'Ein Set pro Bild', `Jedes Bild ergibt ein komplettes Set mit allen Formaten (${count} Bilder → ${count} Sets).`, [bar('a', 30), bar('a', 22), bar('b', 30), bar('b', 22), bar('c', 30)]),
+        ),
+        h('p', { class: 'muted small', style: { margin: 0 } }, 'Du kannst das jederzeit oben in der Leiste umstellen.'),
+      ],
+      onClose: (v) => resolve(v || 'distribute'),
+    });
+  });
+}
+
+/* ---------- Linke Leiste ---------- */
+function renderLeft() {
+  const root = $('#left'); root.innerHTML = '';
+  if (UI.view === 'editor' && typeof renderEditorLeft === 'function') { renderEditorLeft(root); return; }
+  root.append(assetsSection(), logoSection(), formatsSummarySection());
+}
+function assetThumb(id, i) {
+  const a = project.assets[id], rec = assetStore.get(id);
+  const el = h('div', {
+    class: 'asset', draggable: 'true', title: `${a.name}\n${rec.w} × ${rec.h} px\nAuf eine Kachel ziehen, um das Bild dort zu verwenden.` + (typeof openFocusDialog === 'function' ? '\nDoppelklick: Fokuspunkt setzen' : ''),
+    style: { backgroundImage: `url("${rec.thumb}")` },
+    onDragstart: (e) => { e.dataTransfer.setData('application/x-bsg-asset', id); e.dataTransfer.effectAllowed = 'copy'; },
+    onDblclick: () => typeof openFocusDialog === 'function' && openFocusDialog(id),
+  },
+  h('span', { class: 'anr' }, String(i + 1)),
+  a.focus ? h('span', { class: 'anr', style: { left: 'auto', right: '3px', top: 'auto', bottom: '18px', background: 'var(--accent)' }, title: 'Fokuspunkt gesetzt' }, icon('target')) : null,
+  h('span', { class: 'an' }, a.name),
+  h('button', { class: 'ax', title: 'Bild entfernen', onClick: (e) => { e.stopPropagation(); removeImage(id); } }, icon('x')));
+  return el;
+}
+function assetsSection() {
+  const ids = imageIds();
+  const grid = h('div', { class: 'assets' }, ids.map(assetThumb),
+    h('button', { class: 'asset add', title: 'Bilder hinzufügen', onClick: () => $('#fileImages').click() }, icon('plus'), 'Hinzufügen'));
+  return h('div', { class: 'panel-sec' },
+    h('div', { class: 'sec-head' }, h('h3', null, `Bilder (${ids.length})`)),
+    grid,
+    ids.length > 1 && project.mode === 'distribute' ? h('div', { class: 'muted small', style: { marginTop: '8px' } }, 'Bild auf eine Kachel ziehen, um es dem Format zuzuordnen.') : null);
+}
+function logoSection() {
+  const id = project.logoId, rec = id && assetStore.get(id);
+  let body;
+  if (rec) {
+    body = h('div', { class: 'logo-slot', draggable: 'true', title: 'Logo – auf ein Format ziehen, um es dort einzufügen',
+      onDragstart: (e) => { e.dataTransfer.setData('application/x-bsg-asset', id); } },
+    h('div', { class: 'logo-thumb' }, h('img', { src: rec.thumb, alt: '' })),
+    h('div', { style: { flex: 1, minWidth: 0 } }, h('div', { class: 'small', style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, project.assets[id].name),
+      h('div', { class: 'muted small' }, rec.isSvg ? 'SVG (Vektor)' : `${rec.w} × ${rec.h} px`)),
+    h('button', { class: 'ib', title: 'Logo ersetzen', onClick: () => $('#fileLogo').click() }, icon('swap')),
+    h('button', { class: 'ib', title: 'Logo entfernen', onClick: () => removeLogo() }, icon('trash')));
+  } else {
+    body = h('div', { class: 'logo-slot empty', onClick: () => $('#fileLogo').click() }, h('div', { class: 'logo-thumb', style: { background: 'var(--panel2)' } }), h('div', { class: 'small' }, h('b', null, 'Logo hinzufügen'), h('br'), 'SVG, PNG oder WebP'));
+  }
+  return h('div', { class: 'panel-sec' }, h('div', { class: 'sec-head' }, h('h3', null, 'Logo')), body);
+}
+function formatsSummarySection() {
+  const list = h('div', { class: 'fmt-list' }, project.formats.map((f) => h('div', { class: 'fmt-item', style: { cursor: 'default', opacity: f.enabled ? 1 : 0.45 } },
+    h('span', { class: 'muted small', style: { width: '20px' } }, f.nr),
+    h('span', { class: 'fi-name' }, f.name),
+    f.hasLogo ? h('span', { class: 'badge info', title: 'Format mit Logo' }, icon('logo')) : null,
+    h('span', { class: 'tile-dim' }, `${f.width}×${f.height}`))));
+  return h('div', { class: 'panel-sec scroll grow' },
+    h('div', { class: 'sec-head' }, h('h3', null, 'Formate'), h('button', { class: 'btn sm ghost', onClick: () => openFormatsDialog() }, 'Bearbeiten')),
+    list);
+}
+
+/* ---------- Mitte ---------- */
+function renderCenter() {
+  $('#emptyState').hidden = UI.view !== 'empty';
+  $('#overview').hidden = UI.view !== 'overview';
+  $('#editor').hidden = UI.view !== 'editor';
+  if (UI.view === 'empty') renderEmpty();
+  else if (UI.view === 'overview') renderOverview();
+  else if (typeof Editor !== 'undefined') Editor.render();
+}
+function renderEmpty() {
+  const root = $('#emptyState'); root.innerHTML = '';
+  const hasLogo = !!project.logoId;
+  root.append(h('div', { class: 'empty-inner' },
+    h('h1', null, 'Banner-Set erstellen'),
+    h('p', null, 'Bilder und Logo hineinziehen – alle Formate werden automatisch erstellt. Danach bei Bedarf nachjustieren und mit einem Klick exportieren.'),
+    h('div', { class: 'drops' },
+      h('div', { class: 'drop', dataset: { target: 'images' }, onClick: () => $('#fileImages').click() },
+        h('div', { class: 'big' }, icon('image')), h('b', null, 'Bilder hierher ziehen'), h('span', { class: 'muted' }, 'oder klicken zum Auswählen'), h('span', { class: 'muted small' }, 'JPG, PNG, WebP – mehrere möglich')),
+      h('div', { class: 'drop' + (hasLogo ? ' done' : ''), dataset: { target: 'logo' }, onClick: () => $('#fileLogo').click() },
+        h('div', { class: 'big' }, icon(hasLogo ? 'check' : 'logo')), h('b', null, hasLogo ? 'Logo geladen' : 'Logo hierher ziehen'),
+        h('span', { class: 'muted' }, hasLogo ? project.assets[project.logoId].name : 'oder klicken zum Auswählen'), h('span', { class: 'muted small' }, 'SVG, PNG, WebP'))),
+    h('div', { class: 'steps' },
+      h('div', { class: 'step' }, h('i', null, '1'), h('div', null, h('b', null, 'Importieren'), 'Bilder und Logo hineinziehen.')),
+      h('div', { class: 'step' }, h('i', null, '2'), h('div', null, h('b', null, 'Prüfen'), 'Kachel anklicken, um Ausschnitt, Logo und Verlauf anzupassen.')),
+      h('div', { class: 'step' }, h('i', null, '3'), h('div', null, h('b', null, 'Exportieren'), 'Alle Formate als ZIP – ein Ordner pro Set.'))),
+    h('p', { class: 'muted small', style: { marginTop: '14px' } }, 'Tipp: SVG-Dateien und Dateien mit „logo“ im Namen werden automatisch als Logo erkannt. Ein gespeichertes Projekt (.json) kannst du ebenfalls hier hineinziehen.')));
+}
+const tileCache = new Map();
+function tileSize(f) {
+  const ar = f.width / f.height;
+  let hh = 150, w = hh * ar;
+  if (w > 470) { w = 470; hh = w / ar; }
+  if (w < 110) { w = 110; hh = w / ar; }
+  return { w: Math.round(w), h: Math.round(hh) };
+}
+function tileCanvas(set, f) {
+  const ab = set.artboards[f.id];
+  const sz = tileSize(f);
+  const key = set.id + '|' + f.id;
+  const sig = JSON.stringify(ab) + '|' + sz.w + 'x' + sz.h + '|' + (window.devicePixelRatio || 1);
+  let c = tileCache.get(key);
+  if (!c || c.sig !== sig) {
+    const cv = c ? c.canvas : h('canvas', { class: 'tile-cv' });
+    renderThumb(cv, ab, f, sz.w, sz.h);
+    c = { sig, canvas: cv }; tileCache.set(key, c);
+  }
+  return c.canvas;
+}
+function renderOverview() {
+  const root = $('#overview');
+  const st = root.scrollTop;
+  root.innerHTML = '';
+  const imgs = imageIds();
+  if (project.mode === 'distribute' && imgs.length > 1) {
+    root.append(h('div', { class: 'ov-hint' }, icon('info'),
+      h('span', { class: 'grow' }, 'Lege pro Format fest, welches Bild verwendet wird: Auswahl unter der Kachel oder Bild aus der linken Leiste auf die Kachel ziehen.'),
+      h('button', { class: 'btn sm', onClick: () => distributeInOrder() }, 'Der Reihe nach verteilen')));
+  } else {
+    root.append(h('div', { class: 'ov-hint' }, icon('info'), h('span', { class: 'grow' }, 'Kachel anklicken, um ein Format zu bearbeiten. Fertig? Oben rechts auf „Exportieren“.')));
+  }
+  for (const set of project.sets) {
+    const head = h('div', { class: 'set-head' },
+      h('input', { class: 'set-name', value: set.name, title: 'Set-Name (wird für {Set} im Dateinamen genutzt)', spellcheck: 'false',
+        onChange: (e) => { const v = e.target.value.trim() || set.name; History.change(() => { set.name = v; }); },
+        onKeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } }),
+      project.mode === 'perImage' ? h('span', { class: 'badge' }, icon('image'), assetName(set.imageId)) : null,
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn sm ghost', title: 'Automatik für alle Formate dieses Sets neu anwenden (setzt manuelle Änderungen zurück)', onClick: () => reautoSet(set) }, icon('magic'), 'Automatik neu'),
+      h('button', { class: 'btn sm', onClick: () => openExportDialog('set', set.id) }, icon('download'), 'Set exportieren'));
+    const tiles = h('div', { class: 'tiles' });
+    for (const f of project.formats) {
+      if (!f.enabled) continue;
+      tiles.append(tileEl(set, f));
+    }
+    root.append(h('section', { class: 'set' }, head, tiles));
+  }
+  root.scrollTop = st;
+}
+function tileEl(set, f) {
+  const ab = set.artboards[f.id];
+  const warns = artboardWarnings(set, f);
+  const cv = tileCanvas(set, f);
+  cv.title = 'Klicken zum Bearbeiten';
+  cv.onclick = () => openEditor(set.id, f.id);
+  const badges = h('div', { class: 'tile-badges' },
+    f.hasLogo ? h('span', { class: 'badge info' }, icon('logo'), 'Logo') : null,
+    ab && ab.info && ab.info.readability && ab.info.readability.need && ab.layers.some((l) => l.role === 'logoGradient' && l.visible) ? h('span', { class: 'badge', title: 'Hintergrund hinter dem Logo ist unruhig oder kontrastarm – Verlauf wurde automatisch gesetzt' }, icon('gradient'), 'Verlauf') : null,
+    warns.map((w) => h('span', { class: 'badge warn', title: w.text }, icon('warn'), w.kind === 'upscale' ? Math.round(w.factor * 100) + ' %' : w.kind === 'gap' ? 'Lücke' : w.kind === 'nologo' ? 'Logo fehlt' : 'leer')));
+  const actions = h('div', { class: 'tile-actions' },
+    h('button', { class: 'ib', title: 'Automatik neu anwenden', onClick: (e) => { e.stopPropagation(); reautoArtboard(set, f); } }, icon('magic')),
+    h('button', { class: 'ib', title: 'Dieses Format exportieren', onClick: (e) => { e.stopPropagation(); quickExportOne(set, f); } }, icon('download')));
+  const foot = h('div', { class: 'tile-foot' }, h('span', { class: 'tile-title' }, `${f.nr} · ${f.name}`), h('span', { class: 'spacer' }), h('span', { class: 'tile-dim' }, `${f.width} × ${f.height}`));
+  let assign = null;
+  const imgs = imageIds();
+  if (project.mode === 'distribute' && imgs.length > 1) {
+    const sel = h('select', { class: 'inp', title: 'Bild für dieses Format', onChange: (e) => assignImage(set, f, e.target.value) },
+      imgs.map((id, i) => h('option', { value: id }, `${i + 1}: ${assetName(id)}`)));
+    sel.value = set.assign[f.id];
+    const rec = assetStore.get(set.assign[f.id]);
+    assign = h('div', { class: 'tile-assign' }, h('span', { class: 'mini', style: { backgroundImage: rec ? `url("${rec.thumb}")` : '' } }), sel);
+  }
+  const tile = h('div', { class: 'tile' }, cv, actions, foot, badges.childNodes.length ? badges : null, assign);
+  tile.addEventListener('dragover', (e) => {
+    const t = e.dataTransfer.types;
+    if (t.includes('application/x-bsg-asset') || t.includes('Files')) { e.preventDefault(); e.stopPropagation(); tile.classList.add('dropover'); hideDropOverlay(); }
+  });
+  tile.addEventListener('dragleave', () => tile.classList.remove('dropover'));
+  tile.addEventListener('drop', (e) => {
+    tile.classList.remove('dropover');
+    const id = e.dataTransfer.getData('application/x-bsg-asset');
+    if (id) { e.preventDefault(); e.stopPropagation(); dropAssetOnArtboard(set, f, id); return; }
+    if (e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); hideDropOverlay(); importFiles(e.dataTransfer.files, 'auto', { assignTo: { setId: set.id, formatId: f.id } }); }
+  });
+  return tile;
+}
+function dropAssetOnArtboard(set, f, id) {
+  const meta = project.assets[id];
+  if (!meta) return;
+  if (meta.role === 'logo') {
+    if (!f.hasLogo) { toast('Dieses Format hat kein Logo. In den Formaten kann „mit Logo“ eingeschaltet werden.', 'warn'); return; }
+    return;
+  }
+  assignImage(set, f, id);
+}
+function assignImage(set, f, id) {
+  if (set.assign[f.id] === id) return;
+  History.change(() => { set.assign[f.id] = id; syncArtboards(set); });
+}
+function distributeInOrder() {
+  const imgs = imageIds(); const set = project.sets[0];
+  if (!set || imgs.length < 2) return;
+  History.change(() => { activeFormats().forEach((f, i) => { set.assign[f.id] = imgs[i % imgs.length]; }); syncArtboards(set); });
+  toast('Bilder der Reihe nach auf die Formate verteilt.');
+}
+function reautoArtboard(set, f) {
+  History.change(() => { const ab = set.artboards[f.id]; if (ab) autoLayout(set, ab, f, true); });
+  toast(`Automatik für „${f.name}“ neu angewendet.`);
+}
+async function reautoSet(set) {
+  if (!(await confirmDialog(`Automatik für alle Formate von „${set.name}“ neu anwenden? Manuelle Änderungen an Bild, Logo und Verlauf werden zurückgesetzt.`, 'Neu anwenden'))) return;
+  History.change(() => { for (const f of project.formats) { const ab = set.artboards[f.id]; if (ab) autoLayout(set, ab, f, true); } });
+}
+function switchMode(mode) {
+  if (project.mode === mode) return;
+  History.change(() => {
+    project.stash[project.mode] = clone(project.sets);
+    const prev = project.sets;
+    if (project.stash[mode]) project.sets = clone(project.stash[mode]);
+    else project.sets = deriveSets(prev, mode);
+    project.mode = mode; project.modeChosen = true;
+    ensureStructure();
+  });
+  if (UI.view === 'editor') UI.show('overview');
+  toast(mode === 'perImage' ? 'Ein Set pro Bild.' : 'Ein Set – Bilder werden auf die Formate verteilt.');
+}
+function deriveSets(prev, mode) {
+  const imgs = imageIds();
+  if (!prev.length) return [];
+  if (mode === 'perImage') {
+    const D = prev[0];
+    return imgs.map((img, i) => {
+      const s = { id: uid('set'), name: i === 0 ? D.name : 'Set' + (i + 1), imageId: img, assign: {}, syncLogo: D.syncLogo, artboards: {} };
+      for (const f of project.formats) {
+        s.assign[f.id] = img;
+        if (D.assign[f.id] === img && D.artboards[f.id]) s.artboards[f.id] = cloneArtboard(D.artboards[f.id]);
+      }
+      return s;
+    });
+  }
+  const S0 = prev[0];
+  const D = { id: uid('set'), name: 'Set1', imageId: null, assign: {}, syncLogo: S0.syncLogo, artboards: {} };
+  for (const f of project.formats) {
+    D.assign[f.id] = S0.assign[f.id] || S0.imageId;
+    if (S0.artboards[f.id]) D.artboards[f.id] = cloneArtboard(S0.artboards[f.id]);
+  }
+  return [D];
+}
+async function removeImage(id) {
+  const used = project.sets.some((s) => Object.values(s.assign).includes(id));
+  if (used && !(await confirmDialog(`„${assetName(id)}“ entfernen? Formate, die dieses Bild nutzen, bekommen ein anderes Bild${project.mode === 'perImage' ? ' bzw. das zugehörige Set wird entfernt' : ''}.`, 'Entfernen', true))) return;
+  History.change(() => {
+    project.imageOrder = project.imageOrder.filter((x) => x !== id);
+    for (const s of project.sets) for (const ab of Object.values(s.artboards)) ab.layers = ab.layers.filter((l) => l.assetId !== id || l.role === 'main');
+    ensureStructure();
+  });
+}
+function removeLogo() {
+  const id = project.logoId;
+  History.change(() => {
+    project.logoId = null;
+    for (const s of project.sets) for (const ab of Object.values(s.artboards)) ab.layers = ab.layers.filter((l) => l.assetId !== id);
+    ensureStructure();
+  });
+}
+
+/* ---------- Rechte Leiste ---------- */
+function renderRight() {
+  const root = $('#right'); root.innerHTML = '';
+  if (UI.view === 'editor' && typeof renderProps === 'function') { renderProps(root); return; }
+  const imgs = imageIds();
+  const steps = h('ul', { class: 'checklist' },
+    h('li', null, h('span', { class: 'ck' + (imgs.length ? ' done' : '') }, imgs.length ? '✓' : '1'), h('div', null, h('b', null, 'Bilder hinzufügen'), h('br'), imgs.length ? `${imgs.length} Bild${imgs.length > 1 ? 'er' : ''} geladen` : 'Bilder in die Mitte ziehen')),
+    h('li', null, h('span', { class: 'ck' + (project.logoId ? ' done' : '') }, project.logoId ? '✓' : '2'), h('div', null, h('b', null, 'Logo hinzufügen'), h('br'), project.logoId ? assetName(project.logoId) : 'Für Formate mit Logo')),
+    h('li', null, h('span', { class: 'ck' }, '3'), h('div', null, h('b', null, 'Prüfen und anpassen'), h('br'), 'Kachel anklicken, um ein Format im Editor zu öffnen')),
+    h('li', null, h('span', { class: 'ck' }, '4'), h('div', null, h('b', null, 'Exportieren'), h('br'), 'Alle Formate als ZIP')));
+  root.append(h('div', { class: 'panel-sec' }, h('div', { class: 'sec-head' }, h('h3', null, 'So geht’s')), steps));
+  if (!imgs.length) return;
+  // Hinweise gruppiert: pro Set und Art (bei Hochskalierung zusätzlich pro Bild)
+  const groups = new Map();
+  for (const s of project.sets) for (const f of activeFormats()) for (const w of artboardWarnings(s, f)) {
+    const ab = s.artboards[f.id];
+    const L = w.layerId && ab.layers.find((l) => l.id === w.layerId);
+    const key = s.id + '|' + w.kind + '|' + (L ? L.assetId : '');
+    if (!groups.has(key)) groups.set(key, { s, w, L, items: [] });
+    groups.get(key).items.push({ f, w });
+  }
+  const total = [...groups.values()].reduce((a, g) => a + g.items.length, 0);
+  const wsec = h('div', { class: 'panel-sec scroll grow' }, h('div', { class: 'sec-head' }, h('h3', null, 'Hinweise'), total ? h('span', { class: 'badge warn' }, String(total)) : h('span', { class: 'badge ok' }, icon('check'), 'alles ok')));
+  if (groups.size) {
+    wsec.append(h('div', { class: 'warn-list' }, [...groups.values()].map((g) => {
+      const first = g.items[0];
+      const fmts = g.items.map((it) => it.f.nr).join(', ');
+      let text;
+      if (g.w.kind === 'upscale') {
+        const mx = Math.max(...g.items.map((it) => it.w.factor));
+        const rec = g.L && assetStore.get(g.L.assetId);
+        text = `${g.L ? assetName(g.L.assetId) : 'Bild'} wird hochskaliert (bis ${Math.round(mx * 100)} %${rec ? `, Quelle ${rec.w} × ${rec.h} px` : ''}) – Format ${fmts}`;
+      } else text = `${g.w.text} – Format ${fmts}`;
+      return h('button', { class: 'warn-item', title: 'Klicken, um das erste betroffene Format zu öffnen', onClick: () => openEditor(g.s.id, first.f.id, first.w.layerId) }, icon('warn'),
+        h('span', null, project.sets.length > 1 ? h('b', null, g.s.name + ': ') : null, text));
+    })));
+  } else wsec.append(h('p', { class: 'muted small', style: { margin: 0 } }, 'Keine Hochskalierung, keine Lücken. Alles bereit für den Export.'));
+  root.append(wsec);
+  const n = project.sets.length * activeFormats().length;
+  const ex = settings.export;
+  root.append(h('div', { class: 'panel-sec' },
+    h('button', { class: 'btn primary block', onClick: () => openExportDialog('all') }, icon('zip'), 'Alles exportieren (ZIP)'),
+    h('div', { class: 'muted small', style: { marginTop: '6px', textAlign: 'center' } }, `${n} Datei${n === 1 ? '' : 'en'} · ${ex.type === 'png' ? 'PNG' : 'JPEG ' + ex.quality + ' %'}`)));
+}
+
+/* ---------- Editor-Platzhalter (wird in Etappe b ersetzt) ---------- */
+function openEditor(setId, formatId) {
+  const set = setById(setId), f = fmtById(formatId);
+  if (!set || !f) return;
+  const cv = h('canvas', { style: { display: 'block', maxWidth: '100%', borderRadius: '6px' } });
+  const sz = { w: Math.min(860, window.innerWidth - 120) }; sz.h = sz.w * f.height / f.width;
+  renderThumb(cv, set.artboards[f.id], f, sz.w, sz.h);
+  modal({ title: `${set.name} · ${f.nr} ${f.name}`, wide: true, body: cv });
+}
+async function quickExportOne(set, f) {
+  busy(true, 'Exportiere …');
+  try { await runExport('one', set.id, f.id); } catch (e) { toast(e.message, 'err'); } finally { busy(false); }
+}
+
+/* ---------- Format-Verwaltung ---------- */
+function openFormatsDialog() {
+  let list = clone(templates);
+  const body = h('div');
+  let dragIdx = -1;
+  const errBox = h('div', { class: 'note warn', hidden: true, style: { marginTop: '8px' } });
+  const render = () => {
+    body.innerHTML = '';
+    const tbody = h('tbody');
+    list.forEach((f, i) => {
+      const tr = h('tr', { class: f.enabled ? '' : 'off' });
+      const grip = h('span', { class: 'grip', title: 'Ziehen, um die Reihenfolge zu ändern' }, icon('grip'));
+      grip.addEventListener('pointerdown', () => { tr.draggable = true; });
+      tr.addEventListener('dragstart', (e) => { dragIdx = i; tr.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); });
+      tr.addEventListener('dragend', () => { tr.draggable = false; tr.classList.remove('dragging'); dragIdx = -1; $$('tr', tbody).forEach((r) => r.classList.remove('drop-before', 'drop-after')); });
+      tr.addEventListener('dragover', (e) => {
+        if (dragIdx < 0) return; e.preventDefault();
+        const r = tr.getBoundingClientRect(); const after = e.clientY > r.top + r.height / 2;
+        $$('tr', tbody).forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+        tr.classList.add(after ? 'drop-after' : 'drop-before');
+      });
+      tr.addEventListener('drop', (e) => {
+        if (dragIdx < 0) return; e.preventDefault();
+        const r = tr.getBoundingClientRect(); const after = e.clientY > r.top + r.height / 2;
+        const item = list.splice(dragIdx, 1)[0];
+        let to = i + (after ? 1 : 0); if (dragIdx < to) to--;
+        list.splice(to, 0, item); render();
+      });
+      const numInp = (key) => h('input', { class: 'inp', type: 'number', min: 1, max: MAX_DIM, step: 1, value: f[key], onInput: (e) => { f[key] = Math.round(+e.target.value); ratio.textContent = f.width > 0 && f.height > 0 ? ratioLabel(f.width, f.height) : '–'; } });
+      const ratio = h('span', { class: 'ratio' }, ratioLabel(f.width, f.height));
+      tr.append(
+        h('td', { style: { width: '22px' } }, grip),
+        h('td', { style: { width: '58px' } }, h('input', { class: 'inp', value: f.nr, onInput: (e) => (f.nr = e.target.value) })),
+        h('td', null, h('input', { class: 'inp', value: f.name, onInput: (e) => (f.name = e.target.value) })),
+        h('td', { style: { width: '92px' } }, numInp('width')),
+        h('td', { style: { width: '92px' } }, numInp('height')),
+        h('td', { style: { width: '64px' } }, ratio),
+        h('td', { style: { width: '50px', textAlign: 'center' } }, h('input', { type: 'checkbox', class: 'chk', checked: f.hasLogo, title: 'Format mit Logo', onChange: (e) => (f.hasLogo = e.target.checked) })),
+        h('td', { style: { width: '50px', textAlign: 'center' } }, h('input', { type: 'checkbox', checked: f.enabled, title: 'Aktiv (wird erstellt und exportiert)', onChange: (e) => { f.enabled = e.target.checked; tr.className = f.enabled ? '' : 'off'; } })),
+        h('td', { style: { width: '34px' } }, h('button', { class: 'ib', title: 'Format löschen', onClick: () => { list.splice(i, 1); render(); } }, icon('trash'))));
+      tbody.append(tr);
+    });
+    body.append(
+      h('p', { class: 'muted small', style: { margin: '0 0 10px' } }, 'Formate gelten für alle Projekte und bleiben in diesem Browser gespeichert. Über „Exportieren“ / „Importieren“ teilst du sie mit dem Team.'),
+      h('table', { class: 'fmt-table' }, h('thead', null, h('tr', null, h('th'), h('th', null, 'Nr'), h('th', null, 'Name'), h('th', null, 'Breite (px)'), h('th', null, 'Höhe (px)'), h('th', null, 'Verhältnis'), h('th', null, 'Logo'), h('th', null, 'Aktiv'), h('th'))), tbody),
+      h('div', { style: { display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' } },
+        h('button', { class: 'btn sm', onClick: () => { const last = list[list.length - 1]; list.push({ id: uid('fmt'), nr: String(list.length + 1).padStart(2, '0'), name: 'Neues Format', width: last ? last.width : 2000, height: last ? last.height : 1000, hasLogo: false, enabled: true }); render(); setTimeout(() => { const ins = $$('tbody tr:last-child input.inp', body); ins[1]?.select(); }, 0); } }, icon('plus'), 'Format hinzufügen'),
+        h('button', { class: 'btn sm ghost', title: 'Nummern 01, 02, … nach aktueller Reihenfolge vergeben', onClick: () => { list.forEach((f, i) => (f.nr = String(i + 1).padStart(2, '0'))); render(); } }, 'Nummern nach Reihenfolge'),
+        h('button', { class: 'btn sm ghost', onClick: () => { list = clone(DEFAULT_FORMATS); render(); } }, 'Standardformate'),
+        typeof exportFormatsJson === 'function' ? h('span', { class: 'spacer' }) : null,
+        typeof exportFormatsJson === 'function' ? h('button', { class: 'btn sm', onClick: () => exportFormatsJson(list) }, icon('download'), 'Exportieren (JSON)') : null,
+        typeof exportFormatsJson === 'function' ? h('button', { class: 'btn sm', onClick: () => importFormatsJson((arr) => { list = arr; render(); }) }, icon('upload'), 'Importieren (JSON)') : null),
+      errBox);
+  };
+  render();
+  const m = modal({
+    title: 'Formate verwalten', wide: true, body,
+    foot: [h('div', { class: 'spacer' }), h('button', { class: 'btn', onClick: () => m.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onClick: () => {
+        const bad = list.find((f) => !(f.width >= 1 && f.width <= MAX_DIM && f.height >= 1 && f.height <= MAX_DIM));
+        if (bad) { errBox.hidden = false; errBox.textContent = `„${bad.name}“: Breite und Höhe müssen zwischen 1 und ${MAX_DIM} px liegen.`; return; }
+        if (!list.length) { errBox.hidden = false; errBox.textContent = 'Mindestens ein Format wird benötigt.'; return; }
+        const norm = normalizeFormats(list);
+        templates = norm; saveTemplates();
+        History.change(() => { project.formats = clone(templates); ensureStructure(); });
+        m.close(); toast('Formate gespeichert.');
+      } }, 'Speichern')],
+  });
+}
+
+/* ---------- Export-Dialog ---------- */
+function openExportDialog(scope = 'all', setId, formatId) {
+  if (!project.sets.length) { toast('Erst Bilder hinzufügen.', 'warn'); return; }
+  const st = { type: settings.export.type, quality: settings.export.quality, pattern: settings.export.pattern, scope,
+    setId: setId || (UI.view === 'editor' ? UI.setId : project.sets[0].id), formatId: formatId || UI.formatId || activeFormats()[0]?.id };
+  if (st.scope === 'one' && !fmtById(st.formatId)) st.scope = 'all';
+  const body = h('div');
+  const estEl = h('span', { class: 'muted' }, '–');
+  const namesEl = h('div', { class: 'small', style: { fontFamily: 'ui-monospace,Consolas,monospace', color: 'var(--text2)', wordBreak: 'break-all' } });
+  let estToken = 0;
+  const jobs = () => exportJobs(st.scope, st.setId, st.formatId);
+  const updateNames = () => {
+    const js = jobs();
+    namesEl.innerHTML = '';
+    if (!js.length) { namesEl.textContent = 'Keine aktiven Formate.'; return; }
+    js.slice(0, 3).forEach((j) => namesEl.append(h('div', null, (st.scope === 'all' ? cleanName(j.set.name) + '/' : '') + fileNameFor(j.set, j.f, st.type, st.pattern))));
+    if (js.length > 3) namesEl.append(h('div', { class: 'muted' }, `… und ${js.length - 3} weitere`));
+    btnGo.textContent = js.length === 1 && st.scope === 'one' ? 'Datei exportieren' : `${js.length} Dateien als ZIP exportieren`;
+  };
+  const estimate = debounce(async () => {
+    const tok = ++estToken;
+    const js = jobs();
+    if (!js.length) { estEl.textContent = '–'; return; }
+    estEl.textContent = 'wird berechnet …';
+    const sample = [];
+    const seen = new Set();
+    for (const j of js) { if (!seen.has(j.f.id)) { seen.add(j.f.id); sample.push(j); } if (sample.length >= 7) break; }
+    let bytes = 0, px = 0;
+    for (const j of sample) {
+      await nextFrame();
+      if (tok !== estToken) return;
+      const b = await canvasToBlob(renderArtboardFull(j.ab, j.f, st.type), st.type, st.quality / 100);
+      bytes += b.size; px += j.f.width * j.f.height;
+    }
+    if (tok !== estToken) return;
+    const rate = bytes / px;
+    const total = js.reduce((a, j) => a + j.f.width * j.f.height * rate, 0);
+    estEl.textContent = `≈ ${fmtBytes(total / js.length)} je Datei · gesamt ≈ ${fmtBytes(total)}`;
+  }, 350);
+  const qWrap = h('div', { class: 'field' });
+  const render = () => {
+    body.innerHTML = '';
+    const scopeOpts = [
+      ['all', `Alles – ${project.sets.length} Set${project.sets.length > 1 ? 's' : ''} als ZIP, ein Ordner pro Set`],
+      ['set', 'Ein Set als ZIP'],
+      ['one', 'Ein einzelnes Format'],
+    ];
+    const scopeEl = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, scopeOpts.map(([v, label]) => {
+      const row = h('label', { class: 'chk' }, h('input', { type: 'radio', name: 'scope', checked: st.scope === v, onChange: () => { st.scope = v; render(); } }), label);
+      if (v === 'set' && st.scope === 'set' && project.sets.length > 1) {
+        const sel = h('select', { class: 'inp', style: { marginLeft: '8px', height: '26px' }, onChange: (e) => { st.setId = e.target.value; updateNames(); estimate(); } }, project.sets.map((s) => h('option', { value: s.id }, s.name)));
+        sel.value = st.setId; row.append(sel);
+      }
+      if (v === 'one' && st.scope === 'one') {
+        if (project.sets.length > 1) {
+          const ss = h('select', { class: 'inp', style: { marginLeft: '8px', height: '26px' }, onChange: (e) => { st.setId = e.target.value; updateNames(); estimate(); } }, project.sets.map((s) => h('option', { value: s.id }, s.name)));
+          ss.value = st.setId; row.append(ss);
+        }
+        const fs = h('select', { class: 'inp', style: { marginLeft: '8px', height: '26px' }, onChange: (e) => { st.formatId = e.target.value; updateNames(); estimate(); } }, activeFormats().map((f) => h('option', { value: f.id }, `${f.nr} ${f.name}`)));
+        fs.value = st.formatId; row.append(fs);
+      }
+      return row;
+    }));
+    const pat = h('input', { class: 'inp', value: st.pattern, spellcheck: 'false', onInput: (e) => { st.pattern = e.target.value; updateNames(); } });
+    const phs = h('div', { class: 'ph-list' }, PLACEHOLDERS.map((p) => h('button', { type: 'button', title: 'Einfügen', onClick: () => {
+      const s = pat.selectionStart ?? pat.value.length, e2 = pat.selectionEnd ?? s;
+      pat.value = pat.value.slice(0, s) + `{${p}}` + pat.value.slice(e2); st.pattern = pat.value; pat.focus(); updateNames();
+    } }, `{${p}}`)));
+    qWrap.innerHTML = '';
+    qWrap.hidden = st.type === 'png';
+    const qVal = h('b', null, st.quality + ' %');
+    qWrap.append(h('label', null, 'JPEG-Qualität: ', qVal), h('input', { type: 'range', min: 40, max: 100, step: 1, value: st.quality, onInput: (e) => { st.quality = +e.target.value; qVal.textContent = st.quality + ' %'; estimate(); } }));
+    body.append(
+      h('div', { class: 'field' }, h('label', null, 'Umfang'), scopeEl),
+      h('div', { class: 'field' }, h('label', null, 'Dateiformat'),
+        h('div', null, h('div', { class: 'seg' },
+          h('button', { class: st.type === 'jpeg' ? 'on' : '', onClick: () => { st.type = 'jpeg'; render(); } }, 'JPEG'),
+          h('button', { class: st.type === 'png' ? 'on' : '', onClick: () => { st.type = 'png'; render(); } }, 'PNG')))),
+      qWrap,
+      h('div', { class: 'field' }, h('label', null, 'Geschätzte Dateigröße'), estEl),
+      h('div', { class: 'field' }, h('label', null, 'Dateiname'), pat, phs, h('div', { class: 'help' }, 'Leerzeichen werden zu Bindestrichen. Vorschau:'), namesEl),
+      h('div', { class: 'note info' }, icon('info'), h('span', null, 'Jede Datei wird in der exakten Zielauflösung des Formats erzeugt.')));
+    updateNames(); estimate();
+  };
+  const progress = h('div', { class: 'progress grow', hidden: true }, h('i'));
+  const btnGo = h('button', { class: 'btn primary', onClick: async () => {
+    Object.assign(settings.export, { type: st.type, quality: st.quality, pattern: st.pattern || DEFAULT_SETTINGS.export.pattern });
+    saveSettings();
+    estToken++;
+    btnGo.disabled = true; progress.hidden = false;
+    try {
+      const res = await runExport(st.scope, st.setId, st.formatId, (i, n) => { progress.firstChild.style.width = Math.round((i / n) * 100) + '%'; btnGo.textContent = i < n ? `Exportiere ${i + 1} / ${n} …` : 'Wird gespeichert …'; });
+      m.close(); toast(`${res.count} Datei${res.count > 1 ? 'en' : ''} exportiert (${fmtBytes(res.bytes)}).`);
+      UI.refresh('right');
+    } catch (e) { toast(e.message || 'Export fehlgeschlagen', 'err'); btnGo.disabled = false; progress.hidden = true; updateNames(); }
+  } }, 'Exportieren');
+  const m = modal({ title: 'Exportieren', body, foot: [progress, h('div', { class: 'spacer' }), h('button', { class: 'btn', onClick: () => m.close() }, 'Abbrechen'), btnGo], onClose: () => { estToken++; } });
+  render();
+}
+
+/* ---------- Import ---------- */
+async function importFiles(fileList, target = 'auto', opts = {}) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const json = files.find(isJsonFile);
+  if (json) {
+    if (typeof openJsonFile === 'function') return openJsonFile(json);
+    toast('Projektdateien werden in dieser Version noch nicht unterstützt.', 'warn'); return;
+  }
+  const imgs = [], logos = [], bad = [];
+  for (const f of files) {
+    if (isSvgFile(f)) logos.push(f);
+    else if (!isRasterFile(f)) bad.push(f.name);
+    else if (target === 'logo' || (target === 'auto' && /logo/i.test(f.name))) logos.push(f);
+    else imgs.push(f);
+  }
+  if (bad.length) toast(`Nicht unterstützt: ${bad.join(', ')} – erlaubt sind JPG, PNG, WebP (Logo auch SVG).`, 'warn', 5000);
+  if (!imgs.length && !logos.length) return;
+  busy(true, imgs.length ? `${imgs.length} Bild${imgs.length > 1 ? 'er' : ''} werden geladen …` : 'Logo wird geladen …');
+  let recs = [], logoRec = null;
+  try {
+    recs = (await Promise.all(imgs.map((f) => decodeAsset(f, { name: f.name, role: 'image' }).catch((e) => { toast(`${f.name}: ${e.message}`, 'err'); return null; })))).filter(Boolean);
+    if (logos.length > 1) toast('Es wird ein Logo verwendet – das zuletzt gewählte.', 'warn');
+    if (logos.length) logoRec = await decodeAsset(logos[logos.length - 1], { name: logos[logos.length - 1].name, role: 'logo' }).catch((e) => { toast(`${logos[logos.length - 1].name}: ${e.message}`, 'err'); return null; });
+    await Promise.all(recs.map((r) => detectFaces(r)));
+  } finally { busy(false); }
+  if (!recs.length && !logoRec) return;
+  const before = imageIds().length;
+  let mode = null;
+  if (!project.modeChosen && before + recs.length > 1) mode = await askMode(before + recs.length);
+  busy(true, 'Formate werden erstellt …');
+  await nextFrame();
+  try {
+    for (const r of recs) assetStore.set(r.id, r);
+    if (logoRec) assetStore.set(logoRec.id, logoRec);
+    History.change(() => {
+      for (const r of recs) { project.assets[r.id] = { id: r.id, role: 'image', name: r.name, mime: r.mime, w: r.w, h: r.h, focus: null }; project.imageOrder.push(r.id); }
+      if (logoRec) { project.assets[logoRec.id] = { id: logoRec.id, role: 'logo', name: logoRec.name, mime: logoRec.mime, w: logoRec.w, h: logoRec.h, focus: null }; project.logoId = logoRec.id; }
+      if (mode) { project.mode = mode; project.modeChosen = true; }
+      ensureStructure();
+      if (opts.assignTo && recs.length) {
+        const s = setById(opts.assignTo.setId);
+        if (s) { s.assign[opts.assignTo.formatId] = recs[0].id; syncArtboards(s); }
+      }
+    });
+  } finally { busy(false); }
+  const parts = [];
+  if (recs.length) parts.push(`${recs.length} Bild${recs.length > 1 ? 'er' : ''}`);
+  if (logoRec) parts.push('Logo');
+  toast(`${parts.join(' und ')} geladen – ${project.sets.length * activeFormats().length} Formate erstellt.`);
+}
+
+/* ---------- Drag & Drop von Dateien ---------- */
+let dragDepth = 0;
+function hideDropOverlay() { $('#dropOverlay').hidden = true; }
+function setupDnD() {
+  const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+  window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; dragDepth++; $('#dropOverlay').hidden = false; });
+  window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) hideDropOverlay(); });
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    $$('.drop').forEach((d) => d.classList.toggle('over', d.contains(e.target)));
+  });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); dragDepth = 0; hideDropOverlay();
+    const zone = e.target.closest && e.target.closest('.drop');
+    $$('.drop').forEach((d) => d.classList.remove('over'));
+    let target = zone ? zone.dataset.target : 'auto';
+    if (UI.view === 'editor' && typeof Editor !== 'undefined' && Editor.onFileDrop && Editor.onFileDrop(e)) return;
+    importFiles(e.dataTransfer.files, target === 'images' ? 'images' : target);
+  });
+}
+
+/* ======================= 13  Tastatur ======================= */
+function isTyping(e) {
+  const t = e.target;
+  return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable) && t.type !== 'range' && t.type !== 'checkbox' && t.type !== 'radio';
+}
+function setupKeys() {
+  document.addEventListener('keydown', (e) => {
+    if ($('.modal-back')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (mod && k === 'z' && !isTyping(e)) { e.preventDefault(); e.shiftKey ? History.doRedo() : History.doUndo(); return; }
+    if (mod && k === 'y' && !isTyping(e)) { e.preventDefault(); History.doRedo(); return; }
+    if (mod && k === 's') { e.preventDefault(); if (typeof saveProjectFile === 'function' && imageIds().length) saveProjectFile(); return; }
+    if (mod && k === 'o') { e.preventDefault(); if (typeof saveProjectFile === 'function') $('#fileProject').click(); return; }
+    if (mod && k === 'e') { e.preventDefault(); if (project.sets.length) openExportDialog(UI.view === 'editor' ? 'one' : 'all'); return; }
+    if (typeof Editor !== 'undefined' && UI.view === 'editor') Editor.onKeyDown(e);
+  });
+  document.addEventListener('keyup', (e) => { if (typeof Editor !== 'undefined' && UI.view === 'editor') Editor.onKeyUp(e); });
+}
+
+/* ======================= 14  Start ======================= */
+function init() {
+  project = newProject();
+  buildTopbar();
+  $('#fileImages').addEventListener('change', (e) => { importFiles(e.target.files, 'images'); e.target.value = ''; });
+  $('#fileLogo').addEventListener('change', (e) => { importFiles(e.target.files, 'logo'); e.target.value = ''; });
+  $('#fileProject').addEventListener('change', (e) => { if (e.target.files[0] && typeof openJsonFile === 'function') openJsonFile(e.target.files[0]); e.target.value = ''; });
+  setupDnD();
+  setupKeys();
+  if (typeof Editor !== 'undefined') Editor.init();
+  if (typeof initExtras === 'function') initExtras();
+  window.addEventListener('resize', debounce(() => UI.refresh('center'), 120));
+  UI.show('empty');
+}
+init();
+</script>
+</body>
+</html>
