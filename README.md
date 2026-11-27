@@ -3,11 +3,12 @@
 Browser-Tool, das den Photoshop-Workflow für Angebotsbilder ersetzt: Bilder und Logo hineinziehen, alle Formate werden automatisch erzeugt, bei Bedarf nachjustieren, mit einem Klick exportieren.
 
 - **Eine Datei:** `banner-set-generator.html` per Doppelklick in Chrome oder Edge öffnen.
-- **Kein Server, keine Installation, kein Internet nötig.** Bilder verlassen den Rechner nicht.
+- **Kein Server, keine Installation, kein Internet nötig.** Bilder verlassen den Rechner nur, wenn du sie über „Ins Backend“ bewusst hochlädst.
+- **Ins Backend:** Die fertigen Bilder lassen sich direkt in die Offers auf admin.vorteile.net laden. Gesteuert wird alles im Browser, im Hintergrund läuft das Python-Skript `offer_bildtausch.py`.
 
 ## Schnellstart
 
-1. `banner-set-generator.html` öffnen.
+1. **`Banner-Tool starten.bat`** doppelklicken. Das startet den Bildtausch-Dienst im Hintergrund und öffnet das Tool. Wer nur exportiert, kann auch einfach `banner-set-generator.html` öffnen.
 2. Bilder (JPG, PNG, WebP) und Logo (SVG, PNG, WebP) in die Mitte ziehen.
 3. Bei mehreren Bildern wählen:
    - **Ein Set:** Die Bilder werden auf die Formate verteilt (Auswahl unter jeder Kachel oder Bild auf die Kachel ziehen).
@@ -15,7 +16,7 @@ Browser-Tool, das den Photoshop-Workflow für Angebotsbilder ersetzt: Bilder und
 
    Die Wahl lässt sich oben in der Leiste jederzeit ändern.
 4. Kacheln prüfen. Ein Klick auf eine Kachel öffnet den Editor.
-5. **Exportieren** → ZIP mit einem Ordner pro Set.
+5. **Exportieren** → ZIP mit einem Ordner pro Set, oder **Ins Backend** → direkt in die Offers.
 
 ## Was die Automatik macht
 
@@ -90,12 +91,47 @@ Alle angezeigten Pixelwerte beziehen sich auf das exportierte Bild, unabhängig 
   - Weitere Platzhalter: `{Bild}`, `{Breite}`, `{Hoehe}`, `{Projekt}`, `{Datum}`.
 - Umfang: ein einzelnes Format, ein Set als ZIP oder alles als ZIP mit einem Ordner pro Set.
 
+## Ins Backend laden (Bildtausch)
+
+Der Button **Ins Backend** neben „Exportieren“ öffnet ein Fenster mit denselben Einstellungen wie das Bildtausch-Skript:
+
+1. **Quelle:** das aktuelle Banner-Set oder ein Ordner mit Dateien wie `01 T3.jpg`.
+   - Bei mehreren Sets geht auch „Alle Sets nacheinander“, jedes mit eigenen Offer-IDs.
+2. **Welche Bilder ersetzen:** Ein Häkchen je Backend-Feld. „Datei …“ wählt ein eigenes Bild, das Vorrang hat.
+   - Feature T4 EN bekommt das T4-Bild, aber nur bei Offers, die dort schon ein Bild haben.
+3. **Offer-IDs:** getrennt durch Komma, Leerzeichen oder Zeilen; ganze Backend-Links gehen auch. Die IDs werden mit dem Projekt beim jeweiligen Set gespeichert.
+4. **Start**, **Stopp**, **Nur prüfen (Testlauf)** und **Chrome öffnen / Login prüfen**. Fortschritt, Protokoll und das Ergebnis je Offer erscheinen live im Fenster.
+
+Welches Format in welches Feld kommt, steht unter **Formate** in der Spalte **Backend-Feld**:
+
+| Format | Backend-Feld |
+|---|---|
+| 01 T3 | Feature T3 (Small) |
+| 02 T2 Logo | Feature T2 (Medium) |
+| 03 T1 | Feature T1 (Large) |
+| 04 T1 Logo | Feature T1 with Logo (Large) |
+| 05 Offer Details | Offer Details Page |
+| 06 T4 | Feature T4 (Medium) und Feature T4 EN (Medium) |
+| 07 Zusatzbild | wird nicht hochgeladen |
+
+**Wie es funktioniert:**
+- Das Tool erzeugt die Bilder in Zielauflösung, mit JPEG/PNG und Qualität wie beim Export, und übergibt sie an `offer_bildtausch.py --server`.
+- Das Skript läuft ohne Fenster im Hintergrund. Es öffnet das Backend in einem eigenen Chrome-Fenster mit eigenem Profil; beim ersten Mal dort einmal einloggen. Dann lädt es die Bilder hoch, speichert und prüft nach dem Neuladen, ob die Bilder wirklich gewechselt haben.
+- Die Schnittstelle ist nur auf dem eigenen Rechner erreichbar (`127.0.0.1:47815`). Webseiten aus dem Internet weist sie ab.
+- Übergebene Bilder, Protokoll und Fehler-Screenshots liegen in `%USERPROFILE%\.offer_bildtausch`.
+- Läuft der Dienst nicht, zeigt das Fenster einen Hinweis.
+  - Nach dem ersten Start über `Banner-Tool starten.bat` kann der Browser den Dienst auch selbst starten, über den Knopf **Dienst starten**. Dafür meldet sich der Dienst unter Windows als Link `bsg-bildtausch:` an; abmelden mit `python offer_bildtausch.py --unregister`.
+- Das Skript funktioniert weiterhin auch allein mit eigenem Fenster: `python offer_bildtausch.py`.
+
+Voraussetzung: Python mit dem Paket `playwright` (`pip install playwright`) und Google Chrome (sonst Microsoft Edge).
+
 ## Aktualisieren
 
 Doppelklick auf **`update.bat`**:
 
 - **Mit Git:** holt die neueste Version von `main` (`git pull`).
 - **Ohne Git:** lädt die neueste Version als ZIP von GitHub und entpackt sie in den Ordner.
+- **Dienst:** Ein laufender Bildtausch-Dienst wird vorher beendet, damit danach die neue Version startet.
 
 Formate, Einstellungen und die Sitzungssicherung liegen im Browser und bleiben bei einem Update erhalten.
 

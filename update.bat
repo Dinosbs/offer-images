@@ -15,10 +15,7 @@ if /i not "%~1"=="--run" (
 )
 
 cd /d "%~2" 2>nul
-if errorlevel 1 (
-  echo  [FEHLER] Ordner nicht gefunden: %~2
-  goto :fertig
-)
+if errorlevel 1 goto :keinordner
 title Banner-Set-Generator aktualisieren
 set "REPO_URL=https://github.com/Dinosbs/offer-images"
 echo.
@@ -26,6 +23,9 @@ echo   Banner-Set-Generator - Update
 echo   =============================
 echo   Ordner: %CD%
 echo.
+
+rem Laufenden Bildtausch-Dienst beenden, damit danach die neue Version startet
+curl -s -m 3 -X POST http://127.0.0.1:47815/api/shutdown >nul 2>&1
 
 where git >nul 2>&1
 if errorlevel 1 goto :ohnegit
@@ -102,9 +102,17 @@ echo   Update installiert.
 rem -------------------------------------------------------------- Ende
 :starten
 echo.
-choice /c JN /m "  Banner-Set-Generator jetzt oeffnen"
+choice /c JN /m "  Banner-Tool jetzt starten"
 if errorlevel 2 goto :fertig
+if not exist "%CD%\Banner-Tool starten.bat" goto :nurtool
+start "" /min cmd /c ""%CD%\Banner-Tool starten.bat""
+goto :fertig
+:nurtool
 start "" "%CD%\banner-set-generator.html"
+goto :fertig
+
+:keinordner
+echo   [FEHLER] Ordner nicht gefunden: "%~2"
 goto :fertig
 
 :abbruch

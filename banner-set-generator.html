@@ -276,6 +276,28 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
 #busy div{background:#fff;border-radius:10px;padding:14px 18px;box-shadow:var(--shadow);display:flex;align-items:center;gap:10px;min-width:260px}
 .spin{width:18px;height:18px;border:2.5px solid var(--accentWeak);border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
+/* ---------- Ins Backend laden ---------- */
+.bt-conn{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;background:var(--panel2);margin-bottom:12px;font-size:12px;flex-wrap:wrap}
+.bt-dot{width:9px;height:9px;border-radius:50%;background:#bbb;flex:none}
+.bt-dot.on{background:var(--ok)}
+.bt-dot.busy{background:var(--accent);animation:btpulse 1s infinite}
+@keyframes btpulse{50%{opacity:.35}}
+.bt-sec{border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin-bottom:8px}
+.bt-sec>h4{margin:0 0 8px;font-size:12px}
+.bt-fields{display:grid;grid-template-columns:minmax(220px,auto) minmax(0,1fr) auto;grid-auto-rows:30px;gap:1px 12px;align-items:center}
+.bt-fields>*{min-height:0}
+.bt-src{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:28px;line-height:28px}
+.bt-src.src-set,.bt-src.src-ordner{color:#1b7f3b}.bt-src.src-manuell{color:#1f4e9c}.bt-src.src-folgt{color:#2e7d6b}.bt-src.src-none{color:var(--text3)}
+.bt-ctrl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
+.bt-status{padding:7px 10px;border-radius:6px;font-weight:600;font-size:12px;background:var(--panel2)}
+.bt-status.ok{background:#e6f4ea;color:#14532d}.bt-status.warn{background:#fff4e0;color:#7a4b00}.bt-status.error{background:#fde8e8;color:#9b1c1c}
+.bt-log{font:11.5px/1.45 ui-monospace,Consolas,monospace;background:#fbfbfb;border:1px solid var(--border);border-radius:6px;height:150px;overflow:auto;padding:6px 8px;margin-top:6px;white-space:pre-wrap;word-break:break-word}
+.bt-log .ok{color:#1b7f3b}.bt-log .warn{color:#a15c00}.bt-log .error{color:#c62828}.bt-log .head{font-weight:700}
+.bt-res{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+.bt-res td{padding:4px 6px;border-bottom:1px solid var(--border);vertical-align:top}
+.spin.sm{width:12px;height:12px;border-width:2px}
+@media (max-width:1560px){.brand span{display:none}}
+@media (max-width:1280px){.tb-label{display:none}}
 @media (max-width:1100px){#app{grid-template-columns:230px minmax(0,1fr) 260px}.brand span{display:none}}
 </style>
 </head>
@@ -484,15 +506,34 @@ const LS = {
 const KEY_FORMATS = 'bsg.formats.v1', KEY_SETTINGS = 'bsg.settings.v1', KEY_UI = 'bsg.ui.v1';
 
 /* ======================= 3  Formate & Einstellungen ======================= */
-const DEFAULT_FORMATS = [
-  { id: 'fmt_t3', nr: '01', name: 'T3', width: 2700, height: 1800, hasLogo: false, enabled: true },
-  { id: 'fmt_t2logo', nr: '02', name: 'T2 Logo', width: 2700, height: 1800, hasLogo: true, enabled: true },
-  { id: 'fmt_t1', nr: '03', name: 'T1', width: 4500, height: 1500, hasLogo: false, enabled: true },
-  { id: 'fmt_t1logo', nr: '04', name: 'T1 Logo', width: 4500, height: 1500, hasLogo: true, enabled: true },
-  { id: 'fmt_offer', nr: '05', name: 'Offer Details', width: 3900, height: 1275, hasLogo: false, enabled: true },
-  { id: 'fmt_t4', nr: '06', name: 'T4', width: 3000, height: 1500, hasLogo: false, enabled: true },
-  { id: 'fmt_zusatz', nr: '07', name: 'Zusatzbild', width: 3900, height: 1275, hasLogo: false, enabled: true },
+/** Bildfelder im Backend (wie im Bildtausch-Skript). „follows“: ohne eigenes Bild wird das Bild
+    dieses Felds übernommen – bei only_if_present nur dort, wo das Offer schon ein Bild hat. */
+const BACKEND_FIELDS = [
+  { key: 't3', label: 'Feature T3 (Small)', file: '01 T3' },
+  { key: 't2', label: 'Feature T2 (Medium)', file: '02 T2' },
+  { key: 't1', label: 'Feature T1 (Large)', file: '03 T1' },
+  { key: 't1_logo', label: 'Feature T1 with Logo (Large)', file: '04 T1 Logo' },
+  { key: 'details', label: 'Offer Details Page', file: '05 Offer Details' },
+  { key: 't4', label: 'Feature T4 (Medium)', file: '06 T4' },
+  { key: 't4_en', label: 'Feature T4 EN (Medium)', file: '06 T4 EN', follows: 't4', only_if_present: true },
 ];
+const BACKEND_KEYS = new Set(BACKEND_FIELDS.map((f) => f.key));
+const DEFAULT_FORMATS = [
+  { id: 'fmt_t3', nr: '01', name: 'T3', width: 2700, height: 1800, hasLogo: false, enabled: true, backend: 't3' },
+  { id: 'fmt_t2logo', nr: '02', name: 'T2 Logo', width: 2700, height: 1800, hasLogo: true, enabled: true, backend: 't2' },
+  { id: 'fmt_t1', nr: '03', name: 'T1', width: 4500, height: 1500, hasLogo: false, enabled: true, backend: 't1' },
+  { id: 'fmt_t1logo', nr: '04', name: 'T1 Logo', width: 4500, height: 1500, hasLogo: true, enabled: true, backend: 't1_logo' },
+  { id: 'fmt_offer', nr: '05', name: 'Offer Details', width: 3900, height: 1275, hasLogo: false, enabled: true, backend: 'details' },
+  { id: 'fmt_t4', nr: '06', name: 'T4', width: 3000, height: 1500, hasLogo: false, enabled: true, backend: 't4' },
+  { id: 'fmt_zusatz', nr: '07', name: 'Zusatzbild', width: 3900, height: 1275, hasLogo: false, enabled: true, backend: '' },
+];
+/** Für ältere gespeicherte Formate ohne Zuordnung: Backend-Feld aus ID bzw. Name ableiten. */
+function guessBackendField(f) {
+  const d = DEFAULT_FORMATS.find((x) => x.id === f.id);
+  if (d) return d.backend;
+  const n = String(f.name || '').toLowerCase().replace(/[\s_\-]+/g, '');
+  return { t3: 't3', t2: 't2', t2logo: 't2', t1: 't1', t1logo: 't1_logo', offerdetails: 'details', t4: 't4', t4en: 't4_en' }[n] || '';
+}
 const DEFAULT_SETTINGS = {
   logo: { marginUnit: '%', margin: 3, maxWidthPct: 25, maxHeightPct: 25, landscapeFrom: 1.2, smallFactor: 50 },
   readability: { enabled: true, minContrast: 3, maxBusy: 35 },
@@ -510,6 +551,7 @@ function normalizeFormat(f, i) {
     nr: String(f.nr != null && f.nr !== '' ? f.nr : String(i + 1).padStart(2, '0')).slice(0, 12),
     name: String(f.name || 'Format ' + (i + 1)).slice(0, 60),
     width: w, height: hh, hasLogo: !!f.hasLogo, enabled: f.enabled !== false,
+    backend: typeof f.backend === 'string' ? (BACKEND_KEYS.has(f.backend) ? f.backend : '') : guessBackendField(f),
   };
 }
 function normalizeFormats(arr) {
@@ -529,7 +571,7 @@ const saveTemplates = () => LS.set(KEY_FORMATS, templates);
 let settings = mergeDeep(clone(DEFAULT_SETTINGS), LS.get(KEY_SETTINGS) || {});
 const saveSettings = () => LS.set(KEY_SETTINGS, settings);
 function formatsEqual(a, b) {
-  const pick = (l) => JSON.stringify(l.map((f) => [f.id, f.nr, f.name, f.width, f.height, f.hasLogo, f.enabled]));
+  const pick = (l) => JSON.stringify(l.map((f) => [f.id, f.nr, f.name, f.width, f.height, f.hasLogo, f.enabled, f.backend || '']));
   return pick(a) === pick(b);
 }
 
@@ -1424,9 +1466,10 @@ function buildTopbar() {
     h('button', { class: 'ib', id: 'btnRedo', title: 'Wiederholen (Strg+Umschalt+Z)', onClick: () => History.doRedo() }, icon('redo')),
   );
   $('#tbRight').append(
-    h('button', { class: 'btn ghost', id: 'btnProject', onClick: (e) => openProjectMenu(e.currentTarget) }, icon('folder'), 'Projekt', icon('down')),
-    h('button', { class: 'btn ghost', onClick: () => openFormatsDialog() }, icon('grid'), 'Formate'),
-    h('button', { class: 'btn ghost', id: 'btnSettings', onClick: () => typeof openSettingsDialog === 'function' && openSettingsDialog() }, icon('gear'), 'Einstellungen'),
+    h('button', { class: 'btn ghost', id: 'btnProject', title: 'Projekt: neu, öffnen, speichern', onClick: (e) => openProjectMenu(e.currentTarget) }, icon('folder'), h('span', { class: 'tb-label' }, 'Projekt'), icon('down')),
+    h('button', { class: 'btn ghost', id: 'btnFormats', title: 'Formate verwalten', onClick: () => openFormatsDialog() }, icon('grid'), h('span', { class: 'tb-label' }, 'Formate')),
+    h('button', { class: 'btn ghost', id: 'btnSettings', title: 'Einstellungen', onClick: () => typeof openSettingsDialog === 'function' && openSettingsDialog() }, icon('gear'), h('span', { class: 'tb-label' }, 'Einstellungen')),
+    typeof openBackendDialog === 'function' ? h('button', { class: 'btn', id: 'btnBackend', title: 'Bilder direkt in die Offers im Backend laden (Bildtausch)', onClick: () => openBackendDialog() }, icon('upload'), h('span', { id: 'btnBackendLabel' }, 'Ins Backend')) : null,
     h('button', { class: 'btn primary', id: 'btnExport', onClick: () => openExportDialog(UI.view === 'editor' ? 'one' : 'all') }, icon('download'), 'Exportieren'),
   );
 }
@@ -1488,7 +1531,12 @@ function modal({ title, body, foot, wide, onClose, closable = true }) {
   const back = h('div', { class: 'modal-back' });
   const box = h('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' });
   const close = (val) => { back.remove(); document.removeEventListener('keydown', onKey, true); onClose && onClose(val); };
-  const onKey = (e) => { if (e.key === 'Escape' && closable) { e.stopPropagation(); e.preventDefault(); close(null); } };
+  const onKey = (e) => {
+    if (e.key !== 'Escape' || !closable) return;
+    const all = document.querySelectorAll('.modal-back');
+    if (all[all.length - 1] !== back) return;          // nur der oberste Dialog reagiert
+    e.stopPropagation(); e.preventDefault(); close(null);
+  };
   box.append(h('div', { class: 'modal-head' }, h('h2', null, title), closable ? h('button', { class: 'ib', title: 'Schließen (Esc)', onClick: () => close(null) }, icon('x')) : null));
   const bodyEl = h('div', { class: 'modal-body' }, body);
   box.append(bodyEl);
@@ -1654,6 +1702,10 @@ function renderOverview() {
         onKeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } }),
       project.mode === 'perImage' ? h('span', { class: 'badge' }, icon('image'), assetName(set.imageId)) : null,
       h('span', { class: 'spacer' }),
+      typeof openBackendDialog === 'function' ? (() => {
+        const n = (String(set.offerIds || '').match(/\d+/g) || []).length;
+        return h('button', { class: 'btn sm ghost', title: n ? `Offer-IDs: ${set.offerIds}` : 'Offer-IDs festlegen und ins Backend laden', onClick: () => openBackendDialog(set.id) }, icon('upload'), n ? `${n} Offer-ID${n === 1 ? '' : 's'}` : 'Offer-IDs');
+      })() : null,
       h('button', { class: 'btn sm ghost', title: 'Automatik für alle Formate dieses Sets neu anwenden (setzt manuelle Änderungen zurück)', onClick: () => reautoSet(set) }, icon('magic'), 'Automatik neu'),
       h('button', { class: 'btn sm', onClick: () => openExportDialog('set', set.id) }, icon('download'), 'Set exportieren'));
     const tiles = h('div', { class: 'tiles' });
@@ -1834,6 +1886,7 @@ function renderRight() {
   const ex = settings.export;
   root.append(h('div', { class: 'panel-sec' },
     h('button', { class: 'btn primary block', onClick: () => openExportDialog('all') }, icon('zip'), 'Alles exportieren (ZIP)'),
+    typeof openBackendDialog === 'function' ? h('button', { class: 'btn block', style: { marginTop: '6px' }, onClick: () => openBackendDialog() }, icon('upload'), 'Ins Backend laden') : null,
     h('div', { class: 'muted small', style: { marginTop: '6px', textAlign: 'center' } }, `${n} Datei${n === 1 ? '' : 'en'} · ${ex.type === 'png' ? 'PNG' : 'JPEG ' + ex.quality + ' %'}`)));
 }
 
@@ -1885,14 +1938,19 @@ function openFormatsDialog(initial) {
         h('td', { style: { width: '64px' } }, ratio),
         h('td', { style: { width: '50px', textAlign: 'center' } }, h('input', { type: 'checkbox', class: 'chk', checked: f.hasLogo, title: 'Format mit Logo', onChange: (e) => (f.hasLogo = e.target.checked) })),
         h('td', { style: { width: '50px', textAlign: 'center' } }, h('input', { type: 'checkbox', checked: f.enabled, title: 'Aktiv (wird erstellt und exportiert)', onChange: (e) => { f.enabled = e.target.checked; tr.className = f.enabled ? '' : 'off'; } })),
+        h('td', { style: { width: '150px' } }, (() => {
+          const sel = h('select', { class: 'inp', title: 'In welches Bildfeld im Backend dieses Format bei „Ins Backend“ geladen wird', onChange: (e) => (f.backend = e.target.value) },
+            h('option', { value: '' }, '– nicht hochladen'), BACKEND_FIELDS.map((b) => h('option', { value: b.key }, b.label.replace(/^Feature /, ''))));
+          sel.value = f.backend || ''; return sel;
+        })()),
         h('td', { style: { width: '34px' } }, h('button', { class: 'ib', title: 'Format löschen', onClick: () => { list.splice(i, 1); render(); } }, icon('trash'))));
       tbody.append(tr);
     });
     body.append(
       h('p', { class: 'muted small', style: { margin: '0 0 10px' } }, 'Formate gelten für alle Projekte und bleiben in diesem Browser gespeichert. Über „Exportieren“ / „Importieren“ teilst du sie mit dem Team.'),
-      h('table', { class: 'fmt-table' }, h('thead', null, h('tr', null, h('th'), h('th', null, 'Nr'), h('th', null, 'Name'), h('th', null, 'Breite (px)'), h('th', null, 'Höhe (px)'), h('th', null, 'Verhältnis'), h('th', null, 'Logo'), h('th', null, 'Aktiv'), h('th'))), tbody),
+      h('table', { class: 'fmt-table' }, h('thead', null, h('tr', null, h('th'), h('th', null, 'Nr'), h('th', null, 'Name'), h('th', null, 'Breite (px)'), h('th', null, 'Höhe (px)'), h('th', null, 'Verhältnis'), h('th', null, 'Logo'), h('th', null, 'Aktiv'), h('th', { title: 'Bildfeld im Backend für „Ins Backend“' }, 'Backend-Feld'), h('th'))), tbody),
       h('div', { style: { display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' } },
-        h('button', { class: 'btn sm', onClick: () => { const last = list[list.length - 1]; list.push({ id: uid('fmt'), nr: String(list.length + 1).padStart(2, '0'), name: 'Neues Format', width: last ? last.width : 2000, height: last ? last.height : 1000, hasLogo: false, enabled: true }); render(); setTimeout(() => { const ins = $$('tbody tr:last-child input.inp', body); ins[1]?.select(); }, 0); } }, icon('plus'), 'Format hinzufügen'),
+        h('button', { class: 'btn sm', onClick: () => { const last = list[list.length - 1]; list.push({ id: uid('fmt'), nr: String(list.length + 1).padStart(2, '0'), name: 'Neues Format', width: last ? last.width : 2000, height: last ? last.height : 1000, hasLogo: false, enabled: true, backend: '' }); render(); setTimeout(() => { const ins = $$('tbody tr:last-child input.inp', body); ins[1]?.select(); }, 0); } }, icon('plus'), 'Format hinzufügen'),
         h('button', { class: 'btn sm ghost', title: 'Nummern 01, 02, … nach aktueller Reihenfolge vergeben', onClick: () => { list.forEach((f, i) => (f.nr = String(i + 1).padStart(2, '0'))); render(); } }, 'Nummern nach Reihenfolge'),
         h('button', { class: 'btn sm ghost', onClick: () => { list = clone(DEFAULT_FORMATS); render(); } }, 'Standardformate'),
         typeof exportFormatsJson === 'function' ? h('span', { class: 'spacer' }) : null,
@@ -3896,6 +3954,428 @@ function initExtras() {
   AutoSave.check();
 }
 
+/* ======================= 21  Ins Backend laden (Bildtausch-Dienst) ======================= */
+/* Steuert das Python-Skript offer_bildtausch.py, das im Hintergrund als Dienst läuft
+   (python offer_bildtausch.py --server). Python öffnet das Backend in einem eigenen
+   Chrome-Fenster, lädt die Bilder hoch und prüft das Ergebnis. Dieses Fenster zeigt
+   dieselben Einstellungen wie das Skript sowie Fortschritt, Protokoll und Ergebnisse. */
+const BRIDGE_URL = 'http://127.0.0.1:47815';
+const BRIDGE_START_LINK = 'bsg-bildtausch:start';
+const KEY_BACKEND = 'bsg.backend.v1';
+const BT = {
+  online: false, info: null, since: 0, events: [], results: [], busy: false, job: null,
+  status: { text: '', level: 'info' }, progress: { value: 0, max: 0 }, summary: null,
+  pollT: 0, ui: null, sending: false, sendInfo: '', dry: false, setId: null,
+  manual: {}, folderFiles: null, folderName: '',
+  prefs: Object.assign({ fields: {}, source: 'set', allSets: false, ids: '' }, LS.get(KEY_BACKEND) || {}),
+};
+const btSavePrefs = () => LS.set(KEY_BACKEND, BT.prefs);
+const btFields = () => (BT.info && BT.info.fields) || BACKEND_FIELDS;
+const btField = (key) => btFields().find((f) => f.key === key);
+const btShort = (label) => String(label).replace(/^Feature\s+/, '');
+function btParseIds(text) { const out = []; for (const m of String(text || '').match(/\d+/g) || []) if (!out.includes(m)) out.push(m); return out; }
+
+async function btFetch(path, opts = {}, timeout = 5000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const r = await fetch(BRIDGE_URL + path, Object.assign({ signal: ctl.signal, cache: 'no-store' }, opts));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `Fehler ${r.status}`);
+    return j;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('Der Bildtausch-Dienst antwortet nicht.');
+    if (e instanceof TypeError) throw new Error('Der Bildtausch-Dienst ist nicht erreichbar.');
+    throw e;
+  } finally { clearTimeout(t); }
+}
+const btPost = (path, data, timeout) => btFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}) }, timeout);
+
+function btApply(s) {
+  BT.busy = !!s.busy; BT.job = s.job || null;
+  if (s.status) BT.status = s.status;
+  if (s.progress) BT.progress = s.progress;
+  if ('summary' in s) BT.summary = s.summary;
+}
+/** Verbindung prüfen. Beim (Wieder-)Verbinden wird das Protokoll vollständig neu geholt. */
+async function btCheck() {
+  const was = BT.online;
+  try {
+    const info = await btFetch('/api/status', {}, 1500);
+    BT.info = info; BT.online = true; btApply(info);
+    if (!was) { BT.since = 0; BT.events = []; BT.results = []; if (BT.ui) BT.ui.log.innerHTML = ''; }
+  } catch (e) { BT.online = false; }
+  if (BT.ui) btRender();
+  renderBackendButton();
+  if (BT.online && (BT.ui || BT.busy)) btPoll();
+  return BT.online;
+}
+async function btPoll() {
+  clearTimeout(BT.pollT);
+  if (!BT.online) return;
+  const wasBusy = BT.busy;
+  try {
+    const r = await btFetch('/api/events?since=' + BT.since, {}, 5000);
+    for (const e of r.events) btEvent(e);
+    BT.since = r.next; btApply(r);
+  } catch (e) {
+    BT.online = false;
+    if (BT.ui) btRender();
+    renderBackendButton();
+    return;
+  }
+  if (wasBusy && !BT.busy) btFinished();
+  // Laufzustand gewechselt: Eingaben (Häkchen, IDs, Datei …) wieder frei- bzw. sperren
+  if (BT.ui) { if (wasBusy !== BT.busy) btRender(); else btRenderLive(); }
+  renderBackendButton();
+  if (BT.ui || BT.busy) BT.pollT = setTimeout(btPoll, BT.ui ? 500 : 2000);
+}
+function btEvent(e) {
+  if (e.kind === 'start') BT.results = [];
+  if (e.kind === 'result') BT.results.push(e.result);
+  BT.events.push(e);
+  if (BT.events.length > 3000) BT.events.splice(0, BT.events.length - 3000);
+  if (BT.ui) btAppendLog(e);
+}
+function btFinished() {
+  const s = BT.summary;
+  if (!s || BT.job) return;
+  const text = s.dry ? `Testlauf: ${s.ok} von ${s.done} Offer(s) ohne Probleme.` : `${s.ok} von ${s.total} Offer(s) erfolgreich aktualisiert${s.failed ? `, ${s.failed} mit Fehler` : ''}${s.done < s.total ? `, ${s.total - s.done} nicht bearbeitet` : ''}.`;
+  toast(text, s.failed || s.done < s.total ? 'warn' : '', 6000);
+}
+function renderBackendButton() {
+  const lab = $('#btnBackendLabel'), btn = $('#btnBackend');
+  if (!lab) return;
+  btn.classList.toggle('on', BT.busy);
+  const old = $('.spin', btn); if (old) old.remove();
+  if (BT.busy) {
+    btn.insertBefore(h('span', { class: 'spin sm' }), lab);
+    lab.textContent = BT.job === 'login' ? 'Login …' : `Backend ${Math.min(BT.progress.value + 1, BT.progress.max || 1)}/${BT.progress.max || '…'}`;
+  } else lab.textContent = 'Ins Backend';
+}
+
+/* ---------- Quellen der Bilder ---------- */
+function btSets() { return project.sets || []; }
+function btCurSet() { return setById(BT.setId) || btSets()[0] || null; }
+/** Welches Bild käme in ein Feld? Selbst gewählt > Set/Ordner > übernommen (z. B. T4 EN wie T4). */
+function btSource(key, set, depth = 0) {
+  const m = BT.manual[key];
+  if (m) return { kind: 'manuell', file: m, text: m.name, size: m.size };
+  if (BT.prefs.source === 'folder') {
+    const f = BT.folderFiles && BT.folderFiles[key];
+    if (f) return { kind: 'ordner', file: f, text: f.name, size: f.size };
+  } else if (set) {
+    const fm = activeFormats().find((f) => f.backend === key && set.artboards[f.id]);
+    if (fm) return { kind: 'set', set, format: fm, text: `${fm.nr} · ${fm.name}`, dims: `${fm.width} × ${fm.height}` };
+  }
+  const fld = btField(key);
+  if (fld && fld.follows && depth < 3) {
+    const lead = btSource(fld.follows, set, depth + 1);
+    if (lead) return Object.assign({}, lead, { kind: 'folgt', leadKind: lead.kind, lead: fld.follows });
+  }
+  return null;
+}
+const btChecked = (key) => BT.prefs.fields[key] !== false;
+function btSetChecked(key, v) {
+  BT.prefs.fields[key] = v;
+  for (const g of btFields()) if (g.follows === key && btSource(g.key, btCurSet()) && btSource(g.key, btCurSet()).kind === 'folgt') BT.prefs.fields[g.key] = v;
+  btSavePrefs();
+}
+const normName = (s) => String(s).replace(/[\s_\-]+/g, ' ').trim().toLowerCase();
+function btReadFolder(files) {
+  const exts = (BT.info && BT.info.exts) || ['.jpg', '.jpeg', '.png', '.svg'];
+  const found = {};
+  const list = Array.from(files).filter((f) => !f.webkitRelativePath || f.webkitRelativePath.split('/').length === 2);
+  for (const fld of btFields()) {
+    const hits = list.filter((f) => { const m = /^(.*?)(\.[^.]+)?$/.exec(f.name); return exts.includes((m[2] || '').toLowerCase()) && normName(m[1]) === normName(fld.file); });
+    hits.sort((a, b) => exts.indexOf(a.name.slice(a.name.lastIndexOf('.')).toLowerCase()) - exts.indexOf(b.name.slice(b.name.lastIndexOf('.')).toLowerCase()));
+    if (hits[0]) found[fld.key] = hits[0];
+  }
+  BT.folderFiles = found;
+  BT.folderName = list[0] && list[0].webkitRelativePath ? list[0].webkitRelativePath.split('/')[0] : '';
+}
+
+/* ---------- Dialog ---------- */
+function openBackendDialog(setId) {
+  if (BT.ui) return;
+  BT.setId = setId || (UI.view === 'editor' ? UI.setId : (BT.setId && setById(BT.setId) ? BT.setId : (btSets()[0] || {}).id));
+  if (!btSets().length && BT.prefs.source === 'set') BT.prefs.source = 'folder';
+  const ui = { conn: h('div'), src: h('div', { class: 'bt-sec' }), fields: h('div', { class: 'bt-sec' }), ids: h('div', { class: 'bt-sec' }),
+    ctrl: h('div', { class: 'bt-ctrl' }), pb: h('div', { class: 'progress' }, h('i')), status: h('div', { class: 'bt-status', style: { marginTop: '8px' } }),
+    log: h('div', { class: 'bt-log', 'aria-live': 'polite' }), results: h('div') };
+  BT.ui = ui;
+  const body = h('div', null, ui.conn, ui.src, ui.fields, ui.ids, ui.ctrl, ui.pb, ui.status, ui.log, ui.results);
+  const m = modal({
+    title: 'Ins Backend laden', wide: true, body,
+    foot: [
+      h('button', { class: 'btn ghost sm', title: 'Protokoll und Fehler-Screenshots im Explorer öffnen', onClick: () => btAction(() => btPost('/api/open', { which: 'app' })) }, icon('folder'), 'Protokoll & Screenshots'),
+      h('button', { class: 'btn ghost sm', id: 'btShutdown', title: 'Den Python-Dienst beenden (schließt auch das Chrome-Fenster des Tools)', onClick: () => btShutdown() }, 'Dienst beenden'),
+      h('div', { class: 'spacer' }),
+      h('span', { class: 'muted small' }, 'Ein laufender Vorgang geht beim Schließen weiter.'),
+      h('button', { class: 'btn', onClick: () => m.close() }, 'Schließen'),
+    ],
+    onClose: () => { BT.ui = null; clearTimeout(BT.pollT); if (BT.busy) BT.pollT = setTimeout(btPoll, 2000); },
+  });
+  m.box.style.width = 'min(980px, 100%)';
+  for (const e of BT.events) btAppendLog(e);
+  btRender();
+  btCheck();
+}
+async function btAction(fn, okMsg) {
+  try { const r = await fn(); if (okMsg) toast(okMsg); btPoll(); return r; } catch (e) { toast(e.message, 'err', 6000); btCheck(); return null; }
+}
+function btRender() {
+  const ui = BT.ui; if (!ui) return;
+  // Verbindung
+  ui.conn.innerHTML = '';
+  if (BT.online) {
+    const i = BT.info || {};
+    ui.conn.append(h('div', { class: 'bt-conn' }, h('span', { class: 'bt-dot ' + (BT.busy ? 'busy' : 'on') }),
+      h('span', { class: 'grow' }, h('b', null, 'Bildtausch-Dienst verbunden'), ` · Backend ${i.host || ''} · Version ${i.version || ''}`),
+      h('span', { class: 'muted' }, 'Hochladen im eigenen Chrome-Fenster des Tools – beim ersten Mal dort einloggen.')));
+    if (i.chrome && !i.chrome.found) {
+      const inp = h('input', { class: 'inp grow', placeholder: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', value: i.chrome.custom || '' });
+      ui.conn.append(h('div', { class: 'note warn', style: { marginBottom: '10px', alignItems: 'center' } }, icon('warn'),
+        h('span', null, 'Google Chrome wurde nicht gefunden. Pfad zu chrome.exe:'), inp,
+        h('button', { class: 'btn sm', onClick: () => btAction(() => btPost('/api/chrome', { path: inp.value }), 'Chrome-Pfad gespeichert.').then(() => btCheck()) }, 'Speichern')));
+    }
+  } else {
+    ui.conn.append(h('div', { class: 'note warn', style: { marginBottom: '12px', alignItems: 'center' } }, icon('warn'),
+      h('span', { class: 'grow' }, h('b', null, 'Der Bildtausch-Dienst läuft nicht. '),
+        'Start über „Banner-Tool starten.bat“ im Tool-Ordner – danach genügt der Knopf rechts (der Browser fragt einmal nach).'),
+      h('button', { class: 'btn sm primary', onClick: () => btStartService() }, 'Dienst starten'),
+      h('button', { class: 'btn sm', onClick: () => btCheck() }, 'Erneut prüfen')));
+    clearTimeout(BT.retryT);
+    BT.retryT = setTimeout(() => { if (BT.ui && !BT.online) btCheck(); }, 2500);
+  }
+  // 1 · Quelle
+  const sets = btSets();
+  const set = btCurSet();
+  ui.src.innerHTML = '';
+  const setSel = sets.length > 1 ? (() => { const s = h('select', { class: 'inp', style: { height: '28px' }, disabled: BT.prefs.allSets, onChange: (e) => { BT.setId = e.target.value; btRender(); } }, sets.map((x) => h('option', { value: x.id }, x.name))); s.value = set ? set.id : ''; return s; })() : h('b', null, set ? set.name : '');
+  const folderInp = h('input', { type: 'file', webkitdirectory: '', hidden: true, onChange: (e) => { btReadFolder(e.target.files); e.target.value = ''; btRender(); } });
+  folderInp.webkitdirectory = true;
+  ui.src.append(h('h4', null, '1 · Quelle der Bilder'),
+    h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h('label', { class: 'chk' }, h('input', { type: 'radio', name: 'btsrc', checked: BT.prefs.source === 'set', disabled: !sets.length, onChange: () => { BT.prefs.source = 'set'; btSavePrefs(); btRender(); } }),
+        'Aus dem Banner-Set ', setSel, h('span', { class: 'muted small' }, 'in Zielauflösung, wie beim Export')),
+      sets.length > 1 && BT.prefs.source === 'set' ? h('label', { class: 'chk', style: { marginLeft: '22px' } }, h('input', { type: 'checkbox', checked: BT.prefs.allSets, onChange: (e) => { BT.prefs.allSets = e.target.checked; btSavePrefs(); btRender(); } }), `Alle ${sets.length} Sets nacheinander – jedes mit seinen eigenen Offer-IDs`) : null,
+      h('label', { class: 'chk' }, h('input', { type: 'radio', name: 'btsrc', checked: BT.prefs.source === 'folder', onChange: () => { BT.prefs.source = 'folder'; btSavePrefs(); btRender(); } }),
+        'Aus einem Ordner', folderInp, h('button', { class: 'btn sm', onClick: (e) => { e.preventDefault(); folderInp.click(); } }, 'Ordner wählen …'),
+        BT.folderFiles ? h('span', { class: 'small', style: { color: Object.keys(BT.folderFiles).length ? 'var(--ok)' : 'var(--danger)' } }, `${BT.folderName || 'Ordner'}: ${Object.keys(BT.folderFiles).length} passende Bilder`) : h('span', { class: 'muted small' }, `Dateinamen wie „${btFields()[0].file}.jpg“`))));
+  // 2 · Felder
+  ui.fields.innerHTML = '';
+  const grid = h('div', { class: 'bt-fields' });
+  for (const f of btFields()) {
+    const src = btSource(f.key, set);
+    const cb = h('input', { type: 'checkbox', checked: !!src && btChecked(f.key), disabled: !src || BT.busy || BT.sending, onChange: (e) => { btSetChecked(f.key, e.target.checked); btRender(); } });
+    let text, cls;
+    if (!src) { text = BT.prefs.source === 'folder' && BT.folderFiles ? `– ${f.file}.jpg nicht im Ordner` : BT.prefs.source === 'set' ? '– kein Format zugeordnet' : '– kein Bild'; cls = 'none'; }
+    else if (src.kind === 'folgt') { text = `= wie ${btShort(btField(src.lead).label)}: ${src.text}   (${f.only_if_present ? 'nur wo schon ein Bild ist' : 'gleiches Bild'})`; cls = 'folgt'; }
+    else if (src.kind === 'manuell') { text = `✓ ${src.text} · ${fmtBytes(src.size)}   (selbst gewählt)`; cls = 'manuell'; }
+    else if (src.kind === 'ordner') { text = `✓ ${src.text} · ${fmtBytes(src.size)}   (aus Ordner)`; cls = 'ordner'; }
+    else { text = `✓ ${src.text} · ${src.dims}   (aus ${src.set.name}${BT.prefs.allSets ? ' – je Set' : ''})`; cls = 'set'; }
+    const pick = h('input', { type: 'file', accept: ((BT.info && BT.info.exts) || ['.jpg', '.jpeg', '.png', '.svg']).join(','), hidden: true, onChange: (e) => { const file = e.target.files[0]; e.target.value = ''; if (file) { BT.manual[f.key] = file; btSetChecked(f.key, true); btRender(); } } });
+    grid.append(h('label', { class: 'chk' }, cb, f.label),
+      h('span', { class: 'bt-src src-' + cls, title: text }, text),
+      h('span', { style: { display: 'flex', gap: '4px' } }, pick,
+        h('button', { class: 'btn sm', disabled: BT.busy || BT.sending, title: `Eigenes Bild für „${f.label}“ – hat Vorrang`, onClick: () => pick.click() }, 'Datei …'),
+        h('button', { class: 'ib', disabled: !BT.manual[f.key], title: 'Selbst gewähltes Bild entfernen', onClick: () => { delete BT.manual[f.key]; btRender(); } }, icon('x'))));
+  }
+  const unmapped = BT.prefs.source === 'set' ? activeFormats().filter((f) => !f.backend).map((f) => `${f.nr} ${f.name}`) : [];
+  ui.fields.append(h('h4', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, h('span', { class: 'grow' }, '2 · Welche Bilder ersetzen?'),
+    h('button', { class: 'btn sm', onClick: () => { for (const f of btFields()) BT.prefs.fields[f.key] = true; btSavePrefs(); btRender(); } }, 'Alle'),
+    h('button', { class: 'btn sm', onClick: () => { for (const f of btFields()) BT.prefs.fields[f.key] = false; btSavePrefs(); btRender(); } }, 'Keine')),
+  grid,
+  h('div', { class: 'muted small', style: { marginTop: '6px' } }, BT.prefs.source === 'set'
+    ? `Welches Format in welches Feld kommt, steht unter „Formate“ (Spalte Backend-Feld).${unmapped.length ? ` Nicht hochgeladen: ${unmapped.join(', ')}.` : ''} „Datei …“ hat Vorrang.`
+    : 'Die Bilder werden im Ordner am Dateinamen erkannt. „Datei …“ hat Vorrang.'));
+  // 3 · Offer-IDs
+  ui.ids.innerHTML = '';
+  ui.ids.append(h('h4', null, '3 · Offer-IDs'));
+  const idBox = (get, set2, ph) => {
+    const ta = h('textarea', { class: 'inp', rows: 2, style: { width: '100%' }, placeholder: ph || 'z. B. 10559, 10200, 10199, 10157', value: get(), disabled: BT.busy || BT.sending });
+    const info = h('div', { class: 'muted small', style: { marginTop: '4px' } });
+    const upd = () => { const ids = btParseIds(ta.value); info.textContent = ids.length ? `${ids.length} ID(s) erkannt: ${ids.slice(0, 15).join(', ')}${ids.length > 15 ? ` … (+${ids.length - 15})` : ''}` : 'Getrennt durch Komma, Leerzeichen oder Zeilenumbruch – auch ganze Backend-Links gehen.'; };
+    ta.addEventListener('input', upd);
+    ta.addEventListener('change', () => set2(ta.value.trim()));
+    ta.addEventListener('keydown', (e) => e.stopPropagation());
+    upd();
+    return [ta, info];
+  };
+  if (BT.prefs.source === 'set' && BT.prefs.allSets && sets.length > 1) {
+    for (const s of sets) {
+      const [ta, info] = idBox(() => s.offerIds || '', (v) => { if (v !== (s.offerIds || '')) History.change(() => { s.offerIds = v; }); }, `Offer-IDs für ${s.name}`);
+      ta.rows = 1;
+      ui.ids.append(h('div', { style: { display: 'grid', gridTemplateColumns: '90px 1fr', gap: '8px', alignItems: 'start', marginBottom: '6px' } }, h('b', { style: { paddingTop: '6px' } }, s.name), h('div', null, ta, info)));
+    }
+  } else if (BT.prefs.source === 'set' && set) {
+    ui.ids.append(...idBox(() => set.offerIds || '', (v) => { if (v !== (set.offerIds || '')) History.change(() => { set.offerIds = v; }); }));
+    ui.ids.append(h('div', { class: 'muted small' }, `Die IDs werden mit dem Projekt bei „${set.name}“ gespeichert.`));
+  } else {
+    ui.ids.append(...idBox(() => BT.prefs.ids || '', (v) => { BT.prefs.ids = v; btSavePrefs(); }));
+  }
+  // 4 · Steuerung
+  ui.ctrl.innerHTML = '';
+  ui.ctrl.append(
+    h('button', { class: 'btn primary', id: 'btStart', disabled: !BT.online || BT.busy || BT.sending, onClick: () => btStart() }, '▶  Start'),
+    h('button', { class: 'btn', id: 'btStop', disabled: !BT.busy || BT.job !== 'run', onClick: () => btAction(() => btPost('/api/stop')) }, '■  Stopp'),
+    h('label', { class: 'chk', style: { marginLeft: '8px' } }, h('input', { type: 'checkbox', checked: BT.dry, disabled: BT.busy || BT.sending, onChange: (e) => { BT.dry = e.target.checked; } }), 'Nur prüfen (Testlauf, speichert nichts)'),
+    h('div', { class: 'spacer' }),
+    h('button', { class: 'btn', id: 'btLogin', disabled: !BT.online || BT.busy || BT.sending, title: 'Öffnet das Chrome-Fenster des Tools und prüft, ob du im Backend eingeloggt bist', onClick: () => { const ids = btGroups(true).flatMap((g) => g.ids); btAction(() => btPost('/api/login', { first_id: ids[0] || '' })); } }, 'Chrome öffnen / Login prüfen'));
+  btRenderLive();
+}
+function btRenderLive() {
+  const ui = BT.ui; if (!ui) return;
+  const p = BT.progress;
+  ui.pb.firstChild.style.width = BT.online && p.max ? Math.round((Math.min(p.value, p.max) / p.max) * 100) + '%' : '0';
+  const st = BT.sending ? { text: BT.sendInfo, level: 'info' } : BT.online ? BT.status : { text: 'Nicht verbunden.', level: 'warn' };
+  ui.status.className = 'bt-status ' + (st.level || 'info');
+  ui.status.textContent = st.text || 'Bereit.';
+  for (const [id, dis] of [['btStart', !BT.online || BT.busy || BT.sending], ['btStop', !BT.busy || BT.job !== 'run'], ['btLogin', !BT.online || BT.busy || BT.sending]]) { const b = $('#' + id); if (b) b.disabled = dis; }
+  const dot = $('.bt-dot', ui.conn); if (dot) dot.className = 'bt-dot ' + (BT.busy ? 'busy' : 'on');
+  const sd = $('#btShutdown'); if (sd) sd.disabled = !BT.online;
+  // Ergebnisse
+  const key = JSON.stringify([BT.results, BT.busy]);
+  if (ui.results._key === key) return;
+  ui.results._key = key;
+  ui.results.innerHTML = '';
+  if (!BT.results.length) return;
+  const base = (BT.info && BT.info.base_url) || '';
+  const groups = new Set(BT.results.map((r) => r.group)).size > 1;
+  ui.results.append(h('table', { class: 'bt-res' }, BT.results.map((r) => h('tr', null,
+    h('td', { style: { width: '22px', color: r.ok ? 'var(--ok)' : 'var(--danger)', fontWeight: 700 } }, r.ok ? '✓' : '✗'),
+    groups ? h('td', { class: 'muted' }, r.group) : null,
+    h('td', { class: 'nowrap' }, base ? h('a', { href: `${base}/offer/edit/${r.offer_id}`, target: '_blank', rel: 'noopener' }, r.offer_id) : r.offer_id),
+    h('td', null, r.name || ''), h('td', { style: { color: r.ok ? 'var(--text2)' : 'var(--danger)' } }, r.detail)))));
+}
+function btAppendLog(e) {
+  const ui = BT.ui; if (!ui) return;
+  let text = e.text, level = e.level;
+  if (e.kind === 'status' || e.kind === 'done' || e.kind === 'result') return;
+  if (e.kind === 'start') level = 'head';
+  if (!text) return;
+  const atEnd = ui.log.scrollTop + ui.log.clientHeight >= ui.log.scrollHeight - 8;
+  ui.log.append(h('div', { class: level }, `${e.t}  ${text}`));
+  while (ui.log.childNodes.length > 1500) ui.log.firstChild.remove();
+  if (atEnd) ui.log.scrollTop = ui.log.scrollHeight;
+}
+function btStartService() {
+  const a = h('a', { href: BRIDGE_START_LINK });
+  document.body.append(a); a.click(); a.remove();
+  toast('Dienst wird gestartet … (falls der Browser nachfragt: „Öffnen“ wählen)', '', 5000);
+  let n = 0;
+  const tick = async () => { if (await btCheck()) { toast('Bildtausch-Dienst verbunden.'); return; } if (++n < 15 && BT.ui) setTimeout(tick, 1000); };
+  setTimeout(tick, 1200);
+}
+async function btShutdown() {
+  if (BT.busy && !(await confirmDialog('Es läuft noch ein Vorgang. Dienst trotzdem beenden?', 'Beenden', true))) return;
+  await btAction(() => btPost('/api/shutdown'));
+  BT.online = false;
+  setTimeout(() => btCheck(), 1500);
+}
+
+/* ---------- Auftrag zusammenstellen und senden ---------- */
+/** Aufträge: je Set (oder Ordner) die IDs und je Feld die Bildquelle. */
+function btGroups(idsOnly) {
+  const sets = btSets();
+  const list = [];
+  const mk = (set, idsText, label) => {
+    const items = [];
+    for (const f of btFields()) {
+      if (!btChecked(f.key)) continue;
+      const src = btSource(f.key, set);
+      if (src) items.push({ field: f, src });
+    }
+    return { set, label, ids: btParseIds(idsText), items };
+  };
+  if (BT.prefs.source === 'set') {
+    const targets = BT.prefs.allSets && sets.length > 1 ? sets : [btCurSet()].filter(Boolean);
+    for (const s of targets) list.push(mk(s, s.offerIds || '', s.name));
+  } else list.push(mk(null, BT.prefs.ids || '', BT.folderName || 'Ordner'));
+  return idsOnly ? list : list.filter((g) => g.ids.length || !(BT.prefs.allSets && sets.length > 1));
+}
+async function btStart() {
+  if (!(await btCheck())) { toast('Der Bildtausch-Dienst ist nicht erreichbar.', 'err'); return; }
+  const groups = btGroups();
+  if (!groups.length || groups.every((g) => !g.ids.length)) { toast('Bitte mindestens eine Offer-ID eintragen.', 'err'); return; }
+  const empty = groups.find((g) => g.ids.length && !g.items.length);
+  if (empty) { toast(`Es ist kein Bild ausgewählt${groups.length > 1 ? ` (${empty.label})` : ''}. Felder anhaken oder Bilder wählen.`, 'err', 6000); return; }
+  const go = groups.filter((g) => g.ids.length && g.items.length);
+  const totalIds = go.reduce((a, g) => a + g.ids.length, 0);
+  const type = settings.export.type, ext = type === 'png' ? 'png' : 'jpg';
+  const nameOf = (g, it) => {
+    const s = it.src;
+    if (s.kind === 'set' || (s.kind === 'folgt' && s.leadKind === 'set')) return fileNameFor(g.set, s.format, type);
+    return s.file.name;
+  };
+  // Bestätigung wie im Skript
+  const body = h('div', { class: 'small', style: { lineHeight: 1.6 } });
+  if (BT.dry) body.append(h('p', { style: { marginTop: 0 } }, `Testlauf für ${totalIds} Offer(s): Es wird nur geprüft, ob alle Felder gefunden werden – nichts wird hochgeladen oder gespeichert.`));
+  else body.append(h('p', { style: { marginTop: 0 } }, `In ${totalIds} Offer(s) werden Bilder ersetzt und gespeichert:`));
+  for (const g of go) {
+    if (go.length > 1) body.append(h('b', null, `${g.label}:`));
+    if (!BT.dry) body.append(h('div', { style: { fontFamily: 'ui-monospace,Consolas,monospace', margin: '2px 0 6px 10px' } }, g.items.map((it) => h('div', null,
+      `${nameOf(g, it)}  →  ${it.field.label}`, it.src.kind === 'folgt' && it.field.only_if_present ? h('span', { class: 'muted' }, '   (nur wo schon ein Bild ist)') : null))));
+    body.append(h('div', { class: 'muted', style: { marginLeft: '10px' } }, `IDs: ${g.ids.slice(0, 20).join(', ')}${g.ids.length > 20 ? ` … (+${g.ids.length - 20})` : ''}`));
+  }
+  const keep = btFields().filter((f) => !go[0].items.some((it) => it.field.key === f.key));
+  if (!BT.dry && keep.length) body.append(h('p', null, h('b', null, 'Bleiben unverändert: '), keep.map((f) => btShort(f.label)).join(', ')));
+  const ok = await new Promise((resolve) => {
+    let mm;
+    mm = modal({ title: BT.dry ? 'Testlauf starten?' : 'Start bestätigen', body, onClose: (v) => resolve(!!v),
+      foot: [h('div', { class: 'spacer' }), h('button', { class: 'btn', onClick: () => mm.close(false) }, 'Abbrechen'), h('button', { class: 'btn primary', onClick: () => mm.close(true) }, BT.dry ? 'Testlauf starten' : 'Fortfahren')] });
+  });
+  if (!ok) return;
+  // Bilder erzeugen und an den Dienst übergeben
+  BT.sending = true; BT.sendInfo = 'Bilder werden vorbereitet …';
+  BT.results = []; BT.summary = null; BT.progress = { value: 0, max: totalIds };
+  btRender();
+  const d = new Date();
+  const batch = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}_${Math.random().toString(36).slice(2, 7)}`;
+  const sent = new Map(); // Quelle → Dateiname im Auftrag
+  const used = new Set();
+  const payload = [];
+  try {
+    const all = go.flatMap((g) => g.items.filter((it) => it.src.kind !== 'folgt').map((it) => ({ g, it })));
+    let n = 0;
+    for (const g of go) {
+      const files = {}, oip = [];
+      for (const it of g.items) {
+        const s = it.src;
+        const idKey = s.kind === 'set' || (s.kind === 'folgt' && s.leadKind === 'set') ? `set:${g.set.id}:${s.format.id}` : s.file;
+        if (!sent.has(idKey)) {
+          n++;
+          BT.sendInfo = `Bilder werden übergeben (${Math.min(n, all.length)}/${all.length}) …`; btRenderLive();
+          await nextFrame();
+          let blob;
+          if (s.kind === 'set' || (s.kind === 'folgt' && s.leadKind === 'set')) blob = await canvasToBlob(renderArtboardFull(g.set.artboards[s.format.id], s.format, type), type, settings.export.quality / 100);
+          else blob = s.file;
+          const name = uniqueName(cleanName(nameOf(g, it)) || `bild.${ext}`, used);
+          await btFetch(`/api/file?batch=${batch}&name=${encodeURIComponent(name)}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: blob }, 120000);
+          sent.set(idKey, name);
+        }
+        files[it.field.key] = sent.get(idKey);
+        if (s.kind === 'folgt' && it.field.only_if_present) oip.push(it.field.key);
+      }
+      payload.push({ label: g.label, ids: g.ids, files, only_if_present: oip });
+    }
+    BT.sendInfo = 'Auftrag wird gestartet …'; btRenderLive();
+    await btPost('/api/run', { batch, dry_run: BT.dry, groups: payload, meta: { project: project.name } }, 15000);
+    BT.sending = false;
+    BT.busy = true; BT.job = 'run'; BT.results = []; BT.summary = null;
+    btRender(); renderBackendButton();
+    btPoll();
+  } catch (e) {
+    BT.sending = false;
+    toast('Übergabe fehlgeschlagen: ' + e.message, 'err', 7000);
+    btRender();
+  }
+}
+function initBackend() {
+  btCheck();
+}
+
 /* ======================= 13  Tastatur ======================= */
 function isTyping(e) {
   const t = e.target;
@@ -3927,6 +4407,7 @@ function init() {
   setupKeys();
   if (typeof Editor !== 'undefined') Editor.init();
   if (typeof initExtras === 'function') initExtras();
+  if (typeof initBackend === 'function') initBackend();
   window.addEventListener('resize', debounce(() => UI.refresh('center'), 120));
   UI.show('empty');
 }
