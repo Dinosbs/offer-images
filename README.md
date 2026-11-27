@@ -28,6 +28,7 @@ Browser-Tool, das den Photoshop-Workflow für Angebotsbilder ersetzt: Bilder und
   - Quadratische und hochformatige Logos werden höchstens 50 % davon.
   - Transparente Ränder im Logo werden ignoriert.
 - **Lesbarkeit:** Ist der Hintergrund hinter dem Logo unruhig oder kontrastarm (unter 3 : 1), kommt automatisch ein Verlauf dahinter: schwarz bei hellem Logo, weiß bei dunklem Logo.
+  - Standard ist eine **Ellipse mit Mittelpunkt in der linken oberen Ecke**. Unter Einstellungen lässt sich auf „Linear“ umstellen.
 - Die Automatik überschreibt nur, was noch nicht von Hand geändert wurde. In der Ebenenliste ist das mit „Auto“ markiert. „Automatik neu anwenden“ setzt bewusst zurück.
 
 Alle Grenzwerte stehen unter **Einstellungen**. Standardwerte:
@@ -48,7 +49,8 @@ Alle Grenzwerte stehen unter **Einstellungen**. Standardwerte:
 | Skalieren | Anfasser ziehen; **Shift** = proportional, **Alt** = vom Mittelpunkt |
 | Zuschneiden | **Doppelklick** auf Bild oder Logo (oder Enter): Bild im Rahmen verschieben und skalieren |
 | Bild austauschen | Eigenschaften → „Austauschen“ oder Bild auf die Fläche ziehen; Position, Größe und Ausschnitt bleiben |
-| Verlauf | Punkte direkt auf der Fläche ziehen, Farbe und Deckkraft je Punkt, Pipette, linear oder radial |
+| Verlauf | Punkte direkt auf der Fläche ziehen, Farbe und Deckkraft je Punkt, Pipette; Ellipse (Standard, Mittelpunkt oben links) oder linear |
+| Logo einfärben | Logo auswählen → **Farbüberlagerung**: Farbe (Weiß, Schwarz, Pipette, frei) und Deckkraft. Gilt je Logo und Format; „Auch für …“ übernimmt sie in die anderen Logo-Formate |
 | Einrasten | Automatisch an Kanten, Mitten und anderen Ebenen (rote Hilfslinien, gleiche Abstände); **Strg** gedrückt halten schaltet es aus |
 | Abstände messen | **Alt** gedrückt halten und über eine Ebene oder die Fläche fahren |
 | Zoom | **Strg + Mausrad**, **Strg + 0** = einpassen, **Strg + 1** = 100 % |
@@ -69,6 +71,12 @@ Alle angezeigten Pixelwerte beziehen sich auf das exportierte Bild, unabhängig 
 ## Formate
 
 **Formate** öffnet die Verwaltung. Dort lassen sich Formate hinzufügen, bearbeiten, deaktivieren, löschen und umsortieren.
+
+**Galerie:** In der Spalte „Galerie“ lässt sich je Format „2 Bilder“ oder „3 Bilder“ wählen; Standard ist bei allen Formaten „Aus“.
+- Das Format wird dann in gleich breite Felder nebeneinander geteilt.
+- Jedes Feld bekommt ein eigenes Bild mit eigenem automatischem Ausschnitt.
+- Zugeordnet wird per Auswahl unter der Kachel, im Editor oder indem man ein Bild auf das gewünschte Feld zieht. Ohne eigene Zuordnung kommen die nächsten Bilder der Reihe nach hinein.
+- Abstand und Farbe der Fuge stehen unter Einstellungen (Standard 0,5 % der Formatbreite, weiß).
 
 - Die Formate bleiben im Browser gespeichert.
 - Über **Exportieren (JSON)** und **Importieren (JSON)** nutzt das ganze Team dieselben Vorlagen. Eine Format-JSON kann auch einfach ins Fenster gezogen werden.

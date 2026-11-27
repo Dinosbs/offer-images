@@ -537,7 +537,8 @@ function guessBackendField(f) {
 const DEFAULT_SETTINGS = {
   logo: { marginUnit: '%', margin: 3, maxWidthPct: 25, maxHeightPct: 25, landscapeFrom: 1.2, smallFactor: 50 },
   readability: { enabled: true, minContrast: 3, maxBusy: 35 },
-  gradient: { autoColor: true, color: '#000000', alpha1: 60, alpha2: 0, smooth: true },
+  gradient: { autoColor: true, color: '#000000', alpha1: 60, alpha2: 0, smooth: true, kind: 'radial' },
+  gallery: { gap: 0.5, gapUnit: '%', color: '#ffffff' },
   export: { type: 'jpeg', quality: 85, pattern: '{Set}_{Nr}_{Formatname}.{ext}', jpegBg: '#ffffff' },
   editor: { snap: true, snapPx: 6 },
   upscaleTolerance: 2,
@@ -552,6 +553,7 @@ function normalizeFormat(f, i) {
     name: String(f.name || 'Format ' + (i + 1)).slice(0, 60),
     width: w, height: hh, hasLogo: !!f.hasLogo, enabled: f.enabled !== false,
     backend: typeof f.backend === 'string' ? (BACKEND_KEYS.has(f.backend) ? f.backend : '') : guessBackendField(f),
+    gallery: +f.gallery === 2 || +f.gallery === 3 ? +f.gallery : 0,
   };
 }
 function normalizeFormats(arr) {
@@ -566,12 +568,12 @@ function normalizeFormats(arr) {
   });
   return out.length ? out : null;
 }
-let templates = normalizeFormats(LS.get(KEY_FORMATS)) || clone(DEFAULT_FORMATS);
+let templates = normalizeFormats(LS.get(KEY_FORMATS)) || normalizeFormats(DEFAULT_FORMATS);
 const saveTemplates = () => LS.set(KEY_FORMATS, templates);
 let settings = mergeDeep(clone(DEFAULT_SETTINGS), LS.get(KEY_SETTINGS) || {});
 const saveSettings = () => LS.set(KEY_SETTINGS, settings);
 function formatsEqual(a, b) {
-  const pick = (l) => JSON.stringify(l.map((f) => [f.id, f.nr, f.name, f.width, f.height, f.hasLogo, f.enabled, f.backend || '']));
+  const pick = (l) => JSON.stringify(l.map((f) => [f.id, f.nr, f.name, f.width, f.height, f.hasLogo, f.enabled, f.backend || '', f.gallery || 0]));
   return pick(a) === pick(b);
 }
 
@@ -871,8 +873,49 @@ function nextSetName() {
 function layerDefaults(type, extra) {
   return Object.assign({ id: uid('l'), type, name: '', role: null, visible: true, locked: false, opacity: 1, x: 0, y: 0, w: 100, h: 100, auto: false, lockAspect: false }, extra);
 }
-function newMainLayer(assetId, f) {
-  return layerDefaults('image', { name: 'Bild', role: 'main', assetId, x: 0, y: 0, w: f.width, h: f.height, content: { x: 0, y: 0, w: f.width, h: f.height }, auto: true });
+/* Galerie: Format in 2 oder 3 gleich breite Bildfelder nebeneinander teilen. */
+const galleryCount = (f) => (f && (f.gallery === 2 || f.gallery === 3) ? f.gallery : 1);
+function galleryGap(f) { const g = settings.gallery; return Math.max(0, g.gapUnit === '%' ? (f.width * g.gap) / 100 : g.gap); }
+/** Rahmen von Bildfeld i (ganzzahlige Kanten, damit die Fugen scharf sind). */
+function slotRect(f, i, n = galleryCount(f)) {
+  if (n <= 1) return { x: 0, y: 0, w: f.width, h: f.height };
+  const gap = galleryGap(f), w = (f.width - gap * (n - 1)) / n;
+  const x0 = Math.round(i * (w + gap)), x1 = i === n - 1 ? f.width : Math.round(i * (w + gap) + w);
+  return { x: x0, y: 0, w: x1 - x0, h: f.height };
+}
+/** Bilder je Feld: Feld 1 = Zuordnung des Formats, weitere Felder = eigene Zuordnung oder
+    die nächsten Bilder in der Reihenfolge. */
+function slotImages(set, f) {
+  const n = galleryCount(f), imgs = imageIds();
+  const first = set.assign[f.id];
+  const out = [first];
+  const extra = (set.slotAssign && set.slotAssign[f.id]) || [];
+  const allowed = new Set(imgs.concat(project.extraImages || []));
+  const start = Math.max(0, imgs.indexOf(first));
+  for (let i = 1; i < n; i++) {
+    let id = extra[i];
+    if (!id || !allowed.has(id) || !assetStore.has(id)) id = imgs.length ? imgs[(start + i) % imgs.length] : first;
+    out.push(id);
+  }
+  return out;
+}
+const mainLayers = (ab) => ab.layers.filter((l) => l.role === 'main').sort((a, b) => (a.slot || 0) - (b.slot || 0));
+function newMainLayer(assetId, f, slot = 0, n = 1) {
+  const r = slotRect(f, slot, n);
+  return layerDefaults('image', { name: n > 1 ? `Bild ${slot + 1}` : 'Bild', role: 'main', slot, assetId, x: r.x, y: r.y, w: r.w, h: r.h, content: { x: 0, y: 0, w: r.w, h: r.h }, auto: true });
+}
+function newGalleryBg(f) {
+  return layerDefaults('fill', { name: 'Galerie-Hintergrund', role: 'galleryBg', color: settings.gallery.color, x: 0, y: 0, w: f.width, h: f.height, auto: true });
+}
+/** Hauptbild-Ebenen (und Galerie-Hintergrund) eines Artboards neu anlegen. */
+function buildMainLayers(set, ab, f) {
+  const n = galleryCount(f);
+  ab.layers = ab.layers.filter((l) => l.role !== 'main' && l.role !== 'galleryBg');
+  const ids = slotImages(set, f);
+  const mains = [];
+  for (let i = 0; i < n; i++) if (ids[i] && assetStore.has(ids[i])) mains.push(newMainLayer(ids[i], f, i, n));
+  ab.layers.unshift(...(n > 1 ? [newGalleryBg(f)] : []), ...mains);
+  ab.gallery = n;
 }
 function newLogoLayer(assetId, f) {
   return layerDefaults('logo', { name: 'Logo', role: 'logo', assetId, x: 0, y: 0, w: 100, h: 100, content: { x: 0, y: 0, w: 100, h: 100 }, auto: true, lockAspect: true });
@@ -883,9 +926,10 @@ function gradientStopsFromSettings(color) {
   return [{ color: c, alpha: g.alpha1 / 100 }, { color: c, alpha: g.alpha2 / 100 }];
 }
 function newGradientLayer(f, role) {
+  // Standard: Ellipse mit Mittelpunkt in der linken oberen Ecke
   return layerDefaults('gradient', {
-    name: role === 'logoGradient' ? 'Logo-Verlauf' : 'Verlauf', role, kind: 'linear', x: 0, y: 0, w: f.width, h: f.height,
-    p1: { x: 0, y: 0 }, p2: { x: f.width * 0.3, y: f.height * 0.3 }, rx: f.width * 0.2, ry: f.height * 0.2,
+    name: role === 'logoGradient' ? 'Logo-Verlauf' : 'Verlauf', role, kind: settings.gradient.kind === 'linear' ? 'linear' : 'radial', x: 0, y: 0, w: f.width, h: f.height,
+    p1: { x: 0, y: 0 }, p2: { x: f.width * 0.3, y: f.height * 0.3 }, rx: f.width * 0.55, ry: f.height * 0.7,
     stops: gradientStopsFromSettings(), smooth: settings.gradient.smooth, auto: role === 'logoGradient', visible: role !== 'logoGradient',
   });
 }
@@ -918,10 +962,16 @@ function syncArtboards(set) {
     let ab = set.artboards[f.id];
     if (!ab || ab.w !== f.width || ab.h !== f.height) { set.artboards[f.id] = createArtboard(set, f); continue; }
     let changed = false;
-    const want = set.assign[f.id];
-    let main = ab.layers.find((l) => l.role === 'main');
-    if (want && !main && !ab.mainRemoved) { ab.layers.unshift(newMainLayer(want, f)); changed = true; }
-    else if (main && want && main.assetId !== want) { replaceLayerAsset(main, want); changed = true; }
+    const n = galleryCount(f);
+    const mains = mainLayers(ab);
+    if ((ab.gallery || 1) !== n || (!mains.length && set.assign[f.id] && !ab.mainRemoved)) { buildMainLayers(set, ab, f); changed = true; }
+    else {
+      const want = slotImages(set, f);
+      for (const L of mains) {
+        const id = want[L.slot || 0];
+        if (id && L.assetId !== id) { replaceLayerAsset(L, id); changed = true; }
+      }
+    }
     const logo = ab.layers.find((l) => l.role === 'logo');
     const wantLogo = f.hasLogo && project.logoId && assetStore.has(project.logoId) && !ab.logoRemoved;
     if (wantLogo && !logo) {
@@ -940,8 +990,7 @@ function syncArtboards(set) {
 }
 function createArtboard(set, f) {
   const ab = { formatId: f.id, w: f.width, h: f.height, layers: [], info: {} };
-  const img = set.assign[f.id];
-  if (img && assetStore.has(img)) ab.layers.push(newMainLayer(img, f));
+  buildMainLayers(set, ab, f);
   if (f.hasLogo && project.logoId && assetStore.has(project.logoId)) {
     ab.layers.push(newGradientLayer(f, 'logoGradient'));
     ab.layers.push(newLogoLayer(project.logoId, f));
@@ -992,12 +1041,21 @@ function artboardWarnings(set, f) {
       out.push({ kind: 'upscale', layerId: L.id, factor: up, text: `${L.name || 'Bild'} wird auf ${Math.round(up * 100)} % hochskaliert (Quelle ${rec.w} × ${rec.h} px)` });
     }
   }
-  const main = ab.layers.find((l) => l.role === 'main');
-  if (!main && !ab.layers.some((l) => l.visible && (l.type === 'image' || l.type === 'fill'))) out.push({ kind: 'empty', text: 'Kein Bild in diesem Format' });
-  if (main && main.visible) {
+  const mains = mainLayers(ab);
+  const n = galleryCount(f);
+  if (!mains.length && !ab.layers.some((l) => l.visible && (l.type === 'image' || l.type === 'fill'))) out.push({ kind: 'empty', text: 'Kein Bild in diesem Format' });
+  for (const main of mains) {
+    if (!main.visible) continue;
+    // Einzelbild: muss das Format füllen; Galerie: jedes Bild sein Feld
+    const box = n > 1 ? slotRect(f, main.slot || 0, n) : { x: 0, y: 0, w: f.width, h: f.height };
     const x0 = main.x + Math.max(0, main.content.x), y0 = main.y + Math.max(0, main.content.y);
     const x1 = main.x + Math.min(main.w, main.content.x + main.content.w), y1 = main.y + Math.min(main.h, main.content.y + main.content.h);
-    if (x0 > 0.5 || y0 > 0.5 || x1 < f.width - 0.5 || y1 < f.height - 0.5) out.push({ kind: 'gap', layerId: main.id, text: 'Das Bild füllt das Format nicht vollständig aus' });
+    if (x0 > box.x + 0.5 || y0 > box.y + 0.5 || x1 < box.x + box.w - 0.5 || y1 < box.y + box.h - 0.5)
+      out.push({ kind: 'gap', layerId: main.id, text: n > 1 ? `${main.name} füllt sein Galerie-Feld nicht vollständig aus` : 'Das Bild füllt das Format nicht vollständig aus' });
+  }
+  if (n > 1) {
+    const ids = mains.map((l) => l.assetId);
+    if (new Set(ids).size < ids.length) out.push({ kind: 'dup', layerId: mains[0] && mains[0].id, text: 'Galerie: ein Bild wird mehrfach verwendet – weitere Bilder hinzufügen oder zuordnen' });
   }
   if (f.hasLogo && !project.logoId) out.push({ kind: 'nologo', text: 'Logo fehlt (Format mit Logo)' });
   return out;
@@ -1072,23 +1130,34 @@ function bestCoverContent(rec, W, H, avoid) {
 function placeMain(L, f, ab) {
   const rec = assetStore.get(L.assetId);
   if (!rec) return;
-  L.x = 0; L.y = 0; L.w = f.width; L.h = f.height;
+  const r = slotRect(f, L.slot || 0);
+  Object.assign(L, r);
+  // Logo-Bereich meiden (in Koordinaten des Bildfelds)
   const avoid = [];
   for (const o of ab.layers) {
     if (o === L || !o.visible || o.type !== 'logo') continue;
     const pad = Math.min(o.w, o.h) * 0.35;
-    avoid.push({ x: o.x - pad, y: o.y - pad, w: o.w + 2 * pad, h: o.h + 2 * pad });
+    avoid.push({ x: o.x - pad - r.x, y: o.y - pad - r.y, w: o.w + 2 * pad, h: o.h + 2 * pad });
   }
-  L.content = bestCoverContent(rec, f.width, f.height, avoid);
+  L.content = bestCoverContent(rec, r.w, r.h, avoid);
 }
-/** Standard-Verlauf hinter dem Logo: aus der Ecke oben links, Isolinien parallel
-    zur Diagonale der Logo-Box, sodass das Logo im deckenden Bereich liegt. */
-function logoGradientGeometry(f, logo, reach = 0.45) {
+/** Verlauf hinter dem Logo aus der Ecke oben links. `reach` = Verlaufsposition (0…1) an der
+    äußeren Logo-Ecke – kleiner heißt: weiter in den deckenden Bereich.
+    Ellipse (Standard): Mittelpunkt oben links, Radien im Seitenverhältnis der Logo-Box.
+    Linear: Isolinien parallel zur Diagonale der Logo-Box. */
+function logoGradientGeometry(f, logo, reach = 0.5) {
   const X = Math.max(1, logo.x + logo.w), Y = Math.max(1, logo.y + logo.h);
   let vx = 1 / X, vy = 1 / Y; const n = Math.hypot(vx, vy); vx /= n; vy /= n;
   const proj = X * vx + Y * vy;
   const len = proj / reach;
-  return { p1: { x: 0, y: 0 }, p2: { x: vx * len, y: vy * len }, rx: (logo.w / 2 + logo.x) * 1.5, ry: (logo.h / 2 + logo.y) * 1.7 };
+  return { p1: { x: 0, y: 0 }, p2: { x: vx * len, y: vy * len }, rx: (X * Math.SQRT2) / reach, ry: (Y * Math.SQRT2) / reach };
+}
+/** Wirksame Helligkeit eines Logos – mit Farbüberlagerung entsprechend gemischt. */
+function logoLuminance(L, li) {
+  const o = L.overlay;
+  if (!o || !o.on) return li.lum;
+  const [r, g, b] = hexToRgb(o.color);
+  return lerp(li.lum, relLum(r, g, b), clamp(o.alpha, 0, 1));
 }
 /** Lesbarkeits-Check des Logo-Hintergrunds. */
 function analyzeReadability(ab, logo, gradOverride) {
@@ -1108,6 +1177,7 @@ function analyzeReadability(ab, logo, gradOverride) {
   lx.setTransform(sc, 0, 0, sc, -logo.x * sc, -logo.y * sc);
   drawLayer(lx, Object.assign({}, logo, { opacity: 1, visible: true }), sc);
   const bd = bx.getImageData(0, 0, SW, SH).data, ld = lx.getImageData(0, 0, SW, SH).data;
+  const lum = logoLuminance(logo, li);
   const n = SW * SH;
   const Lstar = new Float32Array(n);
   const contr = [];
@@ -1117,7 +1187,7 @@ function analyzeReadability(ab, logo, gradOverride) {
     const Y = relLum(r, g, b);
     const ls = Y > 0.008856 ? 116 * Math.cbrt(Y) - 16 : 903.3 * Y;
     Lstar[i] = ls; sum += ls; sum2 += ls * ls;
-    if (ld[i * 4 + 3] > 128) contr.push(contrastRatio(Y, li.lum));
+    if (ld[i * 4 + 3] > 128) contr.push(contrastRatio(Y, lum));
   }
   const mean = sum / n, std = Math.sqrt(Math.max(0, sum2 / n - mean * mean));
   const ed = sobel(Lstar, SW, SH);
@@ -1127,7 +1197,7 @@ function analyzeReadability(ab, logo, gradOverride) {
   contr.sort((a, b) => a - b);
   const p10 = contr.length ? contr[Math.floor(contr.length * 0.1)] : 21;
   const busy = clamp(0.5 * Math.min(1, std / 28) + 0.5 * Math.min(1, edgeMean / 9), 0, 1);
-  return { applicable: li.hasAlpha, contrast: p10, busy, std, edgeMean, logoLum: li.lum, bgLum: mean };
+  return { applicable: li.hasAlpha, contrast: p10, busy, std, edgeMean, logoLum: lum, bgLum: mean };
 }
 function placeGradient(G, f, ab) {
   const logo = ab.layers.find((l) => l.role === 'logo');
@@ -1140,10 +1210,11 @@ function placeGradient(G, f, ab) {
   G.stops = gradientStopsFromSettings(color);
   G.smooth = settings.gradient.smooth;
   G.x = 0; G.y = 0; G.w = f.width; G.h = f.height;
+  G.kind = settings.gradient.kind === 'linear' ? 'linear' : 'radial';
   let geo = logoGradientGeometry(f, logo);
   let after = null;
   if (need) {
-    for (const reach of [0.45, 0.36, 0.28]) {
+    for (const reach of G.kind === 'radial' ? [0.5, 0.4, 0.32] : [0.45, 0.36, 0.28]) {
       geo = logoGradientGeometry(f, logo, reach);
       Object.assign(G, geo);
       after = analyzeReadability(ab, logo, Object.assign({}, G, { visible: true }));
@@ -1157,11 +1228,13 @@ function placeGradient(G, f, ab) {
 /** Automatik für ein Artboard. Überschreibt nur Ebenen mit auto=true (oder alle bei force). */
 function autoLayout(set, ab, f, force = false) {
   const logo = ab.layers.find((l) => l.role === 'logo');
-  const main = ab.layers.find((l) => l.role === 'main');
+  const mains = mainLayers(ab);
   const grad = ab.layers.find((l) => l.role === 'logoGradient');
-  if (force) for (const L of [logo, main, grad]) if (L) L.auto = true;
+  const bg = ab.layers.find((l) => l.role === 'galleryBg');
+  if (force) for (const L of [logo, grad, bg, ...mains]) if (L) L.auto = true;
   if (logo && logo.auto) placeLogo(logo, f);
-  if (main && main.auto) placeMain(main, f, ab);
+  for (const m of mains) if (m.auto) placeMain(m, f, ab);
+  if (bg && bg.auto) Object.assign(bg, { x: 0, y: 0, w: f.width, h: f.height, color: settings.gallery.color });
   if (grad && grad.auto) placeGradient(grad, f, ab);
 }
 function relayoutAll(force = false) {
@@ -1202,6 +1275,7 @@ function drawLayer(ctx, L, scale = 1) {
       if (!rec) break;
       const src = pickLevel(rec, Math.abs(L.content.w * scale));
       ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      if (L.overlay && L.overlay.on && L.overlay.alpha > 0) { drawTinted(ctx, L, src, scale); break; }
       ctx.drawImage(src, L.x + L.content.x, L.y + L.content.y, L.content.w, L.content.h);
       break;
     }
@@ -1224,6 +1298,30 @@ function drawLayer(ctx, L, scale = 1) {
     case 'text': drawTextLayer(ctx, L); break;
   }
   ctx.restore();
+}
+/** Farbüberlagerung (wie Photoshop „Farbüberlagerung“): Logo in eigenem Zwischenbild in
+    Zielauflösung zeichnen, nur die deckenden Pixel einfärben, dann übertragen. */
+let tintCanvas = null;
+function drawTinted(ctx, L, src, scale) {
+  const tw = clamp(Math.round(Math.abs(L.w * scale)), 1, 8192), th = clamp(Math.round(Math.abs(L.h * scale)), 1, 8192);
+  if (!tintCanvas) tintCanvas = document.createElement('canvas');
+  const c = tintCanvas;
+  if (c.width < tw) c.width = tw;
+  if (c.height < th) c.height = th;
+  const x = c.getContext('2d');
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.globalCompositeOperation = 'source-over';
+  x.clearRect(0, 0, tw, th);
+  const sx = tw / L.w, sy = th / L.h;
+  x.setTransform(sx, 0, 0, sy, -L.x * sx, -L.y * sy);
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  x.drawImage(src, L.x + L.content.x, L.y + L.content.y, L.content.w, L.content.h);
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.globalCompositeOperation = 'source-atop';
+  x.fillStyle = rgba(L.overlay.color, L.overlay.alpha);
+  x.fillRect(0, 0, tw, th);
+  x.globalCompositeOperation = 'source-over';
+  ctx.drawImage(c, 0, 0, tw, th, L.x, L.y, L.w, L.h);
 }
 function textFont(L) { return `${L.italic ? 'italic ' : ''}${L.weight || 700} ${L.size}px ${L.font || 'Arial, Helvetica, sans-serif'}`; }
 function wrapText(ctx, text, maxW) {
@@ -1527,9 +1625,10 @@ async function newProjectAction() {
 }
 
 /* ---------- Dialoge ---------- */
-function modal({ title, body, foot, wide, onClose, closable = true }) {
+function modal({ title, body, foot, wide, width, onClose, closable = true }) {
   const back = h('div', { class: 'modal-back' });
   const box = h('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' });
+  if (width) box.style.width = `min(${width}px, 100%)`;
   const close = (val) => { back.remove(); document.removeEventListener('keydown', onKey, true); onClose && onClose(val); };
   const onKey = (e) => {
     if (e.key !== 'Escape' || !closable) return;
@@ -1719,6 +1818,7 @@ function renderOverview() {
 }
 function tileEl(set, f) {
   const ab = set.artboards[f.id];
+  const n = galleryCount(f);
   const warns = artboardWarnings(set, f);
   const cv = tileCanvas(set, f);
   cv.title = 'Klicken zum Bearbeiten';
@@ -1726,20 +1826,35 @@ function tileEl(set, f) {
   const badges = h('div', { class: 'tile-badges' },
     f.hasLogo ? h('span', { class: 'badge info' }, icon('logo'), 'Logo') : null,
     ab && ab.info && ab.info.readability && ab.info.readability.need && ab.layers.some((l) => l.role === 'logoGradient' && l.visible) ? h('span', { class: 'badge', title: 'Hintergrund hinter dem Logo ist unruhig oder kontrastarm – Verlauf wurde automatisch gesetzt' }, icon('gradient'), 'Verlauf') : null,
-    warns.map((w) => h('span', { class: 'badge warn', title: w.text }, icon('warn'), w.kind === 'upscale' ? Math.round(w.factor * 100) + ' %' : w.kind === 'gap' ? 'Lücke' : w.kind === 'nologo' ? 'Logo fehlt' : 'leer')));
+    n > 1 ? h('span', { class: 'badge', title: `Galerie mit ${n} Bildern` }, icon('grid'), `Galerie ${n}`) : null,
+    warns.map((w) => h('span', { class: 'badge warn', title: w.text }, icon('warn'), w.kind === 'upscale' ? Math.round(w.factor * 100) + ' %' : w.kind === 'gap' ? 'Lücke' : w.kind === 'nologo' ? 'Logo fehlt' : w.kind === 'dup' ? 'Bild doppelt' : 'leer')));
   const actions = h('div', { class: 'tile-actions' },
     h('button', { class: 'ib', title: 'Automatik neu anwenden', onClick: (e) => { e.stopPropagation(); reautoArtboard(set, f); } }, icon('magic')),
     h('button', { class: 'ib', title: 'Dieses Format exportieren', onClick: (e) => { e.stopPropagation(); quickExportOne(set, f); } }, icon('download')));
   const foot = h('div', { class: 'tile-foot' }, h('span', { class: 'tile-title' }, `${f.nr} · ${f.name}`), h('span', { class: 'spacer' }), h('span', { class: 'tile-dim' }, `${f.width} × ${f.height}`));
   let assign = null;
   const imgs = imageIds();
-  if (project.mode === 'distribute' && imgs.length > 1) {
-    const sel = h('select', { class: 'inp', title: 'Bild für dieses Format', onChange: (e) => assignImage(set, f, e.target.value) },
-      imgs.map((id, i) => h('option', { value: id }, `${i + 1}: ${assetName(id)}`)));
-    sel.value = set.assign[f.id];
-    const rec = assetStore.get(set.assign[f.id]);
-    assign = h('div', { class: 'tile-assign' }, h('span', { class: 'mini', style: { backgroundImage: rec ? `url("${rec.thumb}")` : '' } }), sel);
+  if (imgs.length > 1 && (project.mode === 'distribute' || n > 1)) {
+    // Galerie: ein Auswahlfeld je Bildfeld; im Modus „Set pro Bild“ nur die zusätzlichen Felder
+    const ids = slotImages(set, f);
+    const rows = [];
+    for (let i = 0; i < n; i++) {
+      if (i === 0 && project.mode !== 'distribute' && n > 1) continue;
+      const sel = h('select', { class: 'inp', title: n > 1 ? `Bild für Galerie-Feld ${i + 1}` : 'Bild für dieses Format', onChange: (e) => assignImage(set, f, e.target.value, i) },
+        imgs.map((id, k) => h('option', { value: id }, `${n > 1 ? `Feld ${i + 1} – ` : ''}${k + 1}: ${assetName(id)}`)));
+      sel.value = ids[i];
+      const rec = assetStore.get(ids[i]);
+      rows.push(h('div', { class: 'tile-assign' }, h('span', { class: 'mini', style: { backgroundImage: rec ? `url("${rec.thumb}")` : '' } }), sel));
+    }
+    assign = rows.length ? h('div', null, rows) : null;
   }
+  const slotAt = (e) => {
+    if (n < 2) return 0;
+    const r = cv.getBoundingClientRect();
+    const fx = ((e.clientX - r.left) / Math.max(1, r.width)) * f.width;
+    for (let i = 0; i < n; i++) { const sr = slotRect(f, i, n); if (fx < sr.x + sr.w) return i; }
+    return n - 1;
+  };
   const tile = h('div', { class: 'tile' }, cv, actions, foot, badges.childNodes.length ? badges : null, assign);
   tile.addEventListener('dragover', (e) => {
     const t = e.dataTransfer.types;
@@ -1749,22 +1864,33 @@ function tileEl(set, f) {
   tile.addEventListener('drop', (e) => {
     tile.classList.remove('dropover');
     const id = e.dataTransfer.getData('application/x-bsg-asset');
-    if (id) { e.preventDefault(); e.stopPropagation(); dropAssetOnArtboard(set, f, id); return; }
-    if (e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); hideDropOverlay(); importFiles(e.dataTransfer.files, 'auto', { assignTo: { setId: set.id, formatId: f.id } }); }
+    if (id) { e.preventDefault(); e.stopPropagation(); dropAssetOnArtboard(set, f, id, slotAt(e)); return; }
+    if (e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); hideDropOverlay(); importFiles(e.dataTransfer.files, 'auto', { assignTo: { setId: set.id, formatId: f.id, slot: slotAt(e) } }); }
   });
   return tile;
 }
-function dropAssetOnArtboard(set, f, id) {
+function dropAssetOnArtboard(set, f, id, slot = 0) {
   const meta = project.assets[id];
   if (!meta) return;
   if (meta.role === 'logo') {
     if (!f.hasLogo) { toast('Dieses Format hat kein Logo. In den Formaten kann „mit Logo“ eingeschaltet werden.', 'warn'); return; }
     return;
   }
-  assignImage(set, f, id);
+  assignImage(set, f, id, slot);
 }
-function assignImage(set, f, id) {
+/** Bild einem Format zuordnen – bei Galerie-Formaten einem bestimmten Feld (0 = erstes). */
+function assignImage(set, f, id, slot = 0) {
   const ab = set.artboards[f.id];
+  if (slot > 0) {
+    if (slotImages(set, f)[slot] === id) return;
+    History.change(() => {
+      set.slotAssign = set.slotAssign || {};
+      const arr = (set.slotAssign[f.id] || []).slice();
+      arr[slot] = id; set.slotAssign[f.id] = arr;
+      syncArtboards(set);
+    });
+    return;
+  }
   if (set.assign[f.id] === id && (!ab || !ab.mainRemoved)) return;
   History.change(() => { set.assign[f.id] = id; if (ab) delete ab.mainRemoved; syncArtboards(set); });
 }
@@ -1810,16 +1936,19 @@ function deriveSets(prev, mode) {
   if (mode === 'perImage') {
     const D = prev[0];
     return imgs.map((img, i) => {
-      const s = { id: uid('set'), name: i === 0 ? D.name : 'Set' + (i + 1), imageId: img, assign: {}, syncLogo: D.syncLogo, artboards: {} };
+      const s = { id: uid('set'), name: i === 0 ? D.name : 'Set' + (i + 1), imageId: img, assign: {}, slotAssign: {}, syncLogo: D.syncLogo, artboards: {} };
       for (const f of project.formats) {
         s.assign[f.id] = img;
-        if (D.assign[f.id] === img && D.artboards[f.id]) s.artboards[f.id] = cloneArtboard(D.artboards[f.id]);
+        if (D.assign[f.id] === img && D.artboards[f.id]) {
+          s.artboards[f.id] = cloneArtboard(D.artboards[f.id]);
+          if (D.slotAssign && D.slotAssign[f.id]) s.slotAssign[f.id] = clone(D.slotAssign[f.id]);
+        }
       }
       return s;
     });
   }
   const S0 = prev[0];
-  const D = { id: uid('set'), name: 'Set1', imageId: null, assign: {}, syncLogo: S0.syncLogo, artboards: {} };
+  const D = { id: uid('set'), name: 'Set1', imageId: null, assign: {}, slotAssign: clone(S0.slotAssign || {}), syncLogo: S0.syncLogo, artboards: {} };
   for (const f of project.formats) {
     D.assign[f.id] = S0.assign[f.id] || S0.imageId;
     if (S0.artboards[f.id]) D.artboards[f.id] = cloneArtboard(S0.artboards[f.id]);
@@ -1943,16 +2072,21 @@ function openFormatsDialog(initial) {
             h('option', { value: '' }, '– nicht hochladen'), BACKEND_FIELDS.map((b) => h('option', { value: b.key }, b.label.replace(/^Feature /, ''))));
           sel.value = f.backend || ''; return sel;
         })()),
+        h('td', { style: { width: '104px' } }, (() => {
+          const sel = h('select', { class: 'inp', title: 'Galerie: Format in 2 oder 3 Bilder nebeneinander teilen', onChange: (e) => (f.gallery = +e.target.value) },
+            h('option', { value: '0' }, 'Aus'), h('option', { value: '2' }, '2 Bilder'), h('option', { value: '3' }, '3 Bilder'));
+          sel.value = String(f.gallery || 0); return sel;
+        })()),
         h('td', { style: { width: '34px' } }, h('button', { class: 'ib', title: 'Format löschen', onClick: () => { list.splice(i, 1); render(); } }, icon('trash'))));
       tbody.append(tr);
     });
     body.append(
       h('p', { class: 'muted small', style: { margin: '0 0 10px' } }, 'Formate gelten für alle Projekte und bleiben in diesem Browser gespeichert. Über „Exportieren“ / „Importieren“ teilst du sie mit dem Team.'),
-      h('table', { class: 'fmt-table' }, h('thead', null, h('tr', null, h('th'), h('th', null, 'Nr'), h('th', null, 'Name'), h('th', null, 'Breite (px)'), h('th', null, 'Höhe (px)'), h('th', null, 'Verhältnis'), h('th', null, 'Logo'), h('th', null, 'Aktiv'), h('th', { title: 'Bildfeld im Backend für „Ins Backend“' }, 'Backend-Feld'), h('th'))), tbody),
+      h('table', { class: 'fmt-table' }, h('thead', null, h('tr', null, h('th'), h('th', null, 'Nr'), h('th', null, 'Name'), h('th', null, 'Breite (px)'), h('th', null, 'Höhe (px)'), h('th', null, 'Verhältnis'), h('th', null, 'Logo'), h('th', null, 'Aktiv'), h('th', { title: 'Bildfeld im Backend für „Ins Backend“' }, 'Backend-Feld'), h('th', { title: 'Format in mehrere Bilder nebeneinander teilen' }, 'Galerie'), h('th'))), tbody),
       h('div', { style: { display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' } },
-        h('button', { class: 'btn sm', onClick: () => { const last = list[list.length - 1]; list.push({ id: uid('fmt'), nr: String(list.length + 1).padStart(2, '0'), name: 'Neues Format', width: last ? last.width : 2000, height: last ? last.height : 1000, hasLogo: false, enabled: true, backend: '' }); render(); setTimeout(() => { const ins = $$('tbody tr:last-child input.inp', body); ins[1]?.select(); }, 0); } }, icon('plus'), 'Format hinzufügen'),
+        h('button', { class: 'btn sm', onClick: () => { const last = list[list.length - 1]; list.push({ id: uid('fmt'), nr: String(list.length + 1).padStart(2, '0'), name: 'Neues Format', width: last ? last.width : 2000, height: last ? last.height : 1000, hasLogo: false, enabled: true, backend: '', gallery: 0 }); render(); setTimeout(() => { const ins = $$('tbody tr:last-child input.inp', body); ins[1]?.select(); }, 0); } }, icon('plus'), 'Format hinzufügen'),
         h('button', { class: 'btn sm ghost', title: 'Nummern 01, 02, … nach aktueller Reihenfolge vergeben', onClick: () => { list.forEach((f, i) => (f.nr = String(i + 1).padStart(2, '0'))); render(); } }, 'Nummern nach Reihenfolge'),
-        h('button', { class: 'btn sm ghost', onClick: () => { list = clone(DEFAULT_FORMATS); render(); } }, 'Standardformate'),
+        h('button', { class: 'btn sm ghost', onClick: () => { list = normalizeFormats(DEFAULT_FORMATS); render(); } }, 'Standardformate'),
         typeof exportFormatsJson === 'function' ? h('span', { class: 'spacer' }) : null,
         typeof exportFormatsJson === 'function' ? h('button', { class: 'btn sm', onClick: () => exportFormatsJson(list) }, icon('download'), 'Exportieren (JSON)') : null,
         typeof exportFormatsJson === 'function' ? h('button', { class: 'btn sm', onClick: () => importFormatsJson((arr) => { list = arr; render(); }) }, icon('upload'), 'Importieren (JSON)') : null),
@@ -1960,7 +2094,7 @@ function openFormatsDialog(initial) {
   };
   render();
   const m = modal({
-    title: 'Formate verwalten', wide: true, body,
+    title: 'Formate verwalten', wide: true, body, width: 1080,
     foot: [h('div', { class: 'spacer' }), h('button', { class: 'btn', onClick: () => m.close() }, 'Abbrechen'),
       h('button', { class: 'btn primary', onClick: () => {
         const bad = list.find((f) => !(f.width >= 1 && f.width <= MAX_DIM && f.height >= 1 && f.height <= MAX_DIM));
@@ -2116,7 +2250,9 @@ async function importFiles(fileList, target = 'auto', opts = {}) {
       ensureStructure();
       if (opts.assignTo && recs.length) {
         const s = setById(opts.assignTo.setId);
-        if (s) { s.assign[opts.assignTo.formatId] = recs[0].id; syncArtboards(s); }
+        const fm = fmtById(opts.assignTo.formatId), slot = opts.assignTo.slot || 0;
+        if (s && fm && slot > 0) { s.slotAssign = s.slotAssign || {}; const arr = (s.slotAssign[fm.id] || []).slice(); arr[slot] = recs[0].id; s.slotAssign[fm.id] = arr; syncArtboards(s); }
+        else if (s) { s.assign[opts.assignTo.formatId] = recs[0].id; syncArtboards(s); }
       }
     });
   } finally { busy(false); }
@@ -2735,6 +2871,7 @@ const Editor = {
     }
     const target = this.hitLayer(p);
     if (target && target.type === 'image' && target.role !== 'main') { replaceAssetOf(target, id); return; }
+    if (target && target.role === 'main') { assignImage(set, f, id, target.slot || 0); return; }
     if (ab.layers.some((l) => l.role === 'main')) assignImage(set, f, id);
     else addLayer('image', { assetId: id, at: p });
   },
@@ -2801,9 +2938,10 @@ function addLayer(type, opts = {}) {
     L = layerDefaults('logo', { name: 'Logo', assetId: rec.id, x: (W - r.w) / 2, y: (H - r.h) / 2, w: r.w, h: r.h, lockAspect: true });
     setLogoContent(L, li);
   } else if (type === 'gradient') {
+    // Standard: Ellipse mit Mittelpunkt oben links (p2 dient als Endpunkt, falls auf Linear umgestellt wird)
     L = newGradientLayer(f, null);
-    L.p1 = { x: W / 2, y: H }; L.p2 = { x: W / 2, y: H * 0.35 };
-    L.rx = W * 0.3; L.ry = H * 0.3;
+    L.p1 = { x: 0, y: 0 }; L.p2 = { x: W * 0.45, y: H * 0.45 };
+    L.rx = W * 0.55; L.ry = H * 0.7;
   } else if (type === 'fill') {
     L = layerDefaults('fill', { name: 'Farbfläche', color: '#000000', x: W * 0.35, y: H * 0.35, w: W * 0.3, h: H * 0.3 });
   } else if (type === 'text') {
@@ -2822,7 +2960,11 @@ function addLayer(type, opts = {}) {
 function replaceAssetOf(L, id) {
   const set = Editor.set, f = Editor.fmt, ab = Editor.ab;
   History.change(() => {
-    if (L.role === 'main') { set.assign[f.id] = id; }
+    if (L.role === 'main') {
+      const sl = L.slot || 0;
+      if (sl > 0) { set.slotAssign = set.slotAssign || {}; const arr = (set.slotAssign[f.id] || []).slice(); arr[sl] = id; set.slotAssign[f.id] = arr; }
+      else set.assign[f.id] = id;
+    }
     replaceLayerAsset(L, id);
     if (L.role === 'main' && L.auto) autoLayout(set, ab, f);
     Editor.afterEdit(L.role === 'main' && L.auto ? null : L);
@@ -3069,6 +3211,7 @@ function renderProps(root) {
   box.append(geo);
   // Typ-spezifisch
   if (isImgLayer(L)) box.append(imageProps(L));
+  if (L.type === 'logo') box.append(overlayProps(L));
   if (L.type === 'gradient') box.append(gradientProps(L));
   if (L.type === 'fill') box.append(sec('Farbe', h('div', { class: 'prop-line' }, colorField(() => L.color, (v) => (L.color = v), L), h('span', { class: 'small muted' }, 'Füllfarbe'), Editor.pipetteButton ? Editor.pipetteButton((c) => Editor.change(() => { L.color = c; return L; })) : null)));
   if (L.type === 'text') box.append(textProps(L));
@@ -3108,6 +3251,37 @@ function imageProps(L) {
     L.role === 'logo' && f.hasLogo && typeof syncLogoSwitch === 'function' ? syncLogoSwitch(set) : null);
   return s;
 }
+/** Farbüberlagerung je Logo-Ebene (z. B. Logo weiß oder schwarz einfärben). */
+function overlayProps(L) {
+  const o = L.overlay || { on: false, color: '#ffffff', alpha: 1 };
+  const ensure = () => { if (!L.overlay) L.overlay = { on: false, color: '#ffffff', alpha: 1 }; return L.overlay; };
+  const set = Editor.set, f = Editor.fmt;
+  const others = L.role === 'logo' ? project.formats.filter((g) => g.hasLogo && g.id !== f.id && set.artboards[g.id] && set.artboards[g.id].layers.some((x) => x.role === 'logo')) : [];
+  const preset = (c, label) => h('button', { class: 'btn sm', title: `Logo ${label} einfärben`, onClick: () => Editor.change(() => { Object.assign(ensure(), { on: true, color: c }); return L; }) },
+    h('span', { style: { width: '12px', height: '12px', borderRadius: '3px', background: c, border: '1px solid var(--border2)', display: 'inline-block' } }), label);
+  return sec('Farbüberlagerung',
+    h('label', { class: 'switch', style: { marginBottom: '8px' } }, h('input', { type: 'checkbox', checked: !!o.on, onChange: (e) => Editor.change(() => { ensure().on = e.target.checked; return L; }) }), h('i'), h('span', { class: 'small' }, 'Logo einfärben')),
+    o.on ? [
+      h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, 'Farbe'),
+        colorField(() => ensure().color, (v) => (ensure().color = v), L),
+        Editor.pipetteButton ? Editor.pipetteButton((c) => Editor.change(() => { ensure().color = c; return L; })) : null),
+      h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }), preset('#ffffff', 'Weiß'), preset('#000000', 'Schwarz')),
+      h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, 'Deckkraft'),
+        h('div', { style: { width: '90px' } }, numField('%', () => ensure().alpha * 100, (v) => (ensure().alpha = v / 100), { min: 0, max: 100, pct: true, layer: L, title: 'Stärke der Einfärbung' }))),
+    ] : null,
+    h('div', { class: 'muted small' }, 'Gilt nur für dieses Logo in diesem Format.'),
+    others.length ? h('button', { class: 'btn sm', style: { marginTop: '8px' }, title: 'Dieselbe Einfärbung für das Logo in den anderen Logo-Formaten dieses Sets setzen', onClick: () => {
+      History.change(() => {
+        for (const g of others) {
+          const ab2 = set.artboards[g.id], lg = ab2.layers.find((x) => x.role === 'logo');
+          lg.overlay = clone(L.overlay || { on: false, color: '#ffffff', alpha: 1 });
+          const gr = ab2.layers.find((x) => x.role === 'logoGradient');
+          if (gr && gr.auto) placeGradient(gr, g, ab2);
+        }
+      });
+      toast(`Farbüberlagerung auf ${others.map((g) => g.name).join(', ')} übertragen.`);
+    } }, icon('copy'), `Auch für ${others.map((g) => g.name).join(', ')}`) : null);
+}
 function gradientProps(L) {
   const stops = L.stops;
   const stopRow = (i, label) => h('div', { class: 'stop-row' },
@@ -3117,8 +3291,18 @@ function gradientProps(L) {
     Editor.pipetteButton ? Editor.pipetteButton((c) => Editor.change(() => { stops[i].color = c; return L; })) : null);
   return sec('Verlauf',
     h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, 'Form'), h('div', { class: 'seg' },
-      h('button', { class: L.kind !== 'radial' ? 'on' : '', onClick: () => Editor.change(() => { L.kind = 'linear'; return L; }) }, 'Linear'),
-      h('button', { class: L.kind === 'radial' ? 'on' : '', onClick: () => Editor.change(() => { if (L.kind !== 'radial') { const logo = Editor.ab.layers.find((l) => l.role === 'logo'); if (logo && L.role === 'logoGradient') { L.p1 = { x: logo.x + logo.w / 2, y: logo.y + logo.h / 2 }; L.rx = logo.w * 0.5 + logo.x * 1.6; L.ry = logo.h * 0.5 + logo.y * 2; } else if (!L.rx || L.rx < 2) { L.rx = L.w * 0.3; L.ry = L.h * 0.3; } } L.kind = 'radial'; return L; }) }, 'Radial (Ellipse)'))),
+      h('button', { class: L.kind === 'radial' ? 'on' : '', title: 'Ellipse, Mittelpunkt standardmäßig in der linken oberen Ecke', onClick: () => Editor.change(() => {
+        if (L.kind !== 'radial') {
+          const logo = Editor.ab.layers.find((l) => l.role === 'logo');
+          if (logo && L.role === 'logoGradient') Object.assign(L, { p1: { x: 0, y: 0 }, rx: logoGradientGeometry(Editor.fmt, logo).rx, ry: logoGradientGeometry(Editor.fmt, logo).ry });
+          else if (!L.rx || L.rx < 2) { L.p1 = { x: L.x, y: L.y }; L.rx = L.w * 0.55; L.ry = L.h * 0.7; }
+        }
+        L.kind = 'radial'; return L;
+      }) }, 'Ellipse'),
+      h('button', { class: L.kind !== 'radial' ? 'on' : '', onClick: () => Editor.change(() => {
+        if (L.kind === 'radial' && L.role === 'logoGradient') { const logo = Editor.ab.layers.find((l) => l.role === 'logo'); if (logo) { const g = logoGradientGeometry(Editor.fmt, logo, 0.45); L.p1 = g.p1; L.p2 = g.p2; } }
+        L.kind = 'linear'; return L;
+      }) }, 'Linear'))),
     stopRow(0, 'Start'), stopRow(1, 'Ende'),
     h('label', { class: 'chk small', style: { marginTop: '4px' } }, h('input', { type: 'checkbox', checked: !!L.smooth, onChange: (e) => Editor.change(() => { L.smooth = e.target.checked; return L; }) }), 'Weicher Übergang'),
     h('div', { style: { display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' } },
@@ -3152,10 +3336,15 @@ function artboardProps(box) {
   box.append(sec('Format',
     h('dl', { class: 'kv' }, h('dt', null, 'Name'), h('dd', null, `${f.nr} · ${f.name}`), h('dt', null, 'Export'), h('dd', null, `${f.width} × ${f.height} px`), h('dt', null, 'Verhältnis'), h('dd', null, ratioLabel(f.width, f.height)), h('dt', null, 'Logo'), h('dd', null, f.hasLogo ? 'ja' : 'nein'))));
   if (imgs.length) {
-    const selImg = h('select', { class: 'inp grow', onChange: (e) => assignImage(set, f, e.target.value) }, imgs.map((id, i) => h('option', { value: id }, `${i + 1}: ${assetName(id)}`)));
-    selImg.value = set.assign[f.id];
-    box.append(sec('Bild', h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, 'Bild'), selImg),
-      h('div', { class: 'muted small' }, 'Tipp: Bild aus der linken Leiste auf die Fläche ziehen tauscht es aus.')));
+    const n = galleryCount(f), ids = slotImages(set, f);
+    const rows = [];
+    for (let i = 0; i < n; i++) {
+      const sel = h('select', { class: 'inp grow', onChange: (e) => assignImage(set, f, e.target.value, i) }, imgs.map((id, k) => h('option', { value: id }, `${k + 1}: ${assetName(id)}`)));
+      sel.value = ids[i];
+      rows.push(h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, n > 1 ? `Feld ${i + 1}` : 'Bild'), sel));
+    }
+    box.append(sec(n > 1 ? `Galerie (${n} Bilder)` : 'Bild', rows,
+      h('div', { class: 'muted small' }, n > 1 ? 'Bild aus der linken Leiste auf ein Feld ziehen tauscht es aus. Abstand und Farbe zwischen den Bildern unter „Einstellungen“.' : 'Tipp: Bild aus der linken Leiste auf die Fläche ziehen tauscht es aus.')));
   }
   if (f.hasLogo) {
     const items = [];
@@ -3618,6 +3807,10 @@ function openSettingsDialog() {
   const unit = h('select', { class: 'inp', onChange: (e) => { s.logo.marginUnit = e.target.value; preview(); } }, h('option', { value: '%' }, '% der Formatbreite'), h('option', { value: 'px' }, 'Pixel (in allen Formaten gleich)'));
   unit.value = s.logo.marginUnit;
   const color = h('input', { type: 'color', value: s.gradient.color, onInput: (e) => (s.gradient.color = e.target.value) });
+  const gkind = h('select', { class: 'inp', onChange: (e) => (s.gradient.kind = e.target.value) }, h('option', { value: 'radial' }, 'Ellipse – Mittelpunkt oben links'), h('option', { value: 'linear' }, 'Linear – diagonal aus der Ecke'));
+  gkind.value = s.gradient.kind === 'linear' ? 'linear' : 'radial';
+  const gunit = h('select', { class: 'inp', onChange: (e) => (s.gallery.gapUnit = e.target.value) }, h('option', { value: '%' }, '% der Formatbreite'), h('option', { value: 'px' }, 'Pixel'));
+  gunit.value = s.gallery.gapUnit === 'px' ? 'px' : '%';
   body.append(
     h('h4', null, 'Logo'),
     h('div', { class: 'field-row' }, field('Abstand oben/links', num(s.logo, 'margin', { step: 0.5, min: 0 })), field('Einheit', unit)),
@@ -3634,12 +3827,19 @@ function openSettingsDialog() {
       field('Mindestkontrast (: 1)', num(s.readability, 'minContrast', { step: 0.1, min: 1, max: 21 }), '3 : 1 entspricht der WCAG-Empfehlung für Grafiken'),
       field('Max. Unruhe (%)', num(s.readability, 'maxBusy', { step: 1, min: 0, max: 100 }), 'Niedriger = empfindlicher')),
     h('h4', null, 'Verlauf (Standard)'),
+    h('div', { class: 'field-row' }, field('Form', gkind, 'Gilt für den automatischen Logo-Verlauf und neue Verlaufsebenen')),
     chk(s.gradient, 'autoColor', 'Farbe automatisch: Schwarz bei hellem Logo, Weiß bei dunklem Logo'),
     h('div', { class: 'field-row three', style: { marginTop: '10px' } },
       field('Farbe (wenn nicht automatisch)', color),
       field('Deckkraft Start (%)', num(s.gradient, 'alpha1', { min: 0, max: 100 })),
       field('Deckkraft Ende (%)', num(s.gradient, 'alpha2', { min: 0, max: 100 }))),
     chk(s.gradient, 'smooth', 'Weicher Übergang'),
+    h('h4', null, 'Galerie (Formate mit 2 oder 3 Bildern)'),
+    h('div', { class: 'field-row three' },
+      field('Abstand zwischen den Bildern', num(s.gallery, 'gap', { step: 0.1, min: 0 }), '0 = ohne Fuge'),
+      field('Einheit', gunit),
+      field('Farbe der Fuge', h('input', { type: 'color', value: s.gallery.color, onInput: (e) => (s.gallery.color = e.target.value) }))),
+    h('div', { class: 'help', style: { marginTop: '-6px', marginBottom: '6px' } }, 'Ob ein Format eine Galerie ist, wird unter „Formate“ in der Spalte Galerie eingestellt.'),
     h('h4', null, 'Editor & Hinweise'),
     h('div', { class: 'field-row three' },
       field('Einrasten', chk(s.editor, 'snap', 'eingeschaltet')),
@@ -3866,9 +4066,9 @@ function openFocusDialog(id) {
       meta.focus = f;
       for (const s of project.sets) for (const fm of project.formats) {
         const ab = s.artboards[fm.id]; if (!ab) continue;
-        const main = ab.layers.find((l) => l.role === 'main' && l.assetId === id);
-        if (!main) continue;
-        if (all) main.auto = true;
+        const hits = ab.layers.filter((l) => l.role === 'main' && l.assetId === id);
+        if (!hits.length) continue;
+        if (all) hits.forEach((l) => (l.auto = true));
         autoLayout(s, ab, fm);
       }
     });
