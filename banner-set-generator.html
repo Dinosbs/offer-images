@@ -1136,7 +1136,10 @@ const rgbToHex = (r, g, b) => '#' + [r, g, b].map((v) => clamp(Math.round(v), 0,
 const rgba = (hex, a) => { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},${b},${clamp(a, 0, 1)})`; };
 function addStops(grad, stops, smooth) {
   const [a, b] = stops;
-  const ca = hexToRgb(a.color), cb = hexToRgb(b.color);
+  let ca = hexToRgb(a.color), cb = hexToRgb(b.color);
+  // Ein voll transparenter Punkt übernimmt die Farbe des anderen – sonst entsteht
+  // beim Überblenden ein dunkler/grauer Rand (wie vormultipliziertes Alpha).
+  if (b.alpha <= 0.001) cb = ca; else if (a.alpha <= 0.001) ca = cb;
   const n = smooth ? 12 : 1;
   for (let i = 0; i <= n; i++) {
     const t = i / n;
@@ -2519,7 +2522,10 @@ const Editor = {
       case 'resize': {
         const prop = !!L.lockAspect !== e.shiftKey;
         let r = computeResize(d.handle, st, dx, dy, prop, e.altKey);
-        if (snap && this.snapResize) r = this.snapResize(r, L, d.handle, st, prop, e.altKey);
+        if (snap && this.snapResize) {
+          const adj = this.snapResize(r, L, d.handle);
+          if (adj) { r = computeResize(d.handle, st, dx + adj.dx, dy + adj.dy, prop, e.altKey); this.collectGuides(R(r), adj.T, null, null); }
+        }
         applyRect(L, st, r, prop);
         if (L.type === 'text') fitTextHeight(L);
         break;
@@ -2633,6 +2639,7 @@ const Editor = {
       ab.layers = ab.layers.filter((l) => l.id !== L.id);
       if (L.role === 'main') ab.mainRemoved = true;
       if (L.role === 'logo') ab.logoRemoved = true;
+      if (L.role === 'logoGradient' && typeof syncLogoFrom === 'function') syncLogoFrom(this.set, this.fmt, ab);
     });
     this.selId = null; this.crop = false;
     toast(`„${L.name || 'Ebene'}“ gelöscht – Strg+Z macht es rückgängig.`);
@@ -3010,7 +3017,8 @@ function imageProps(L) {
     h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
       h('button', { class: 'btn sm' + (Editor.crop ? ' on' : ''), title: 'Doppelklick auf das Bild oder Enter', onClick: () => (Editor.crop ? Editor.exitCrop() : Editor.enterCrop()) }, icon('crop'), Editor.crop ? 'Zuschneiden beenden' : 'Zuschneiden'),
       h('button', { class: 'btn sm', title: 'Bild füllt den Rahmen (zentriert)', onClick: () => Editor.change(() => { const r = assetStore.get(L.assetId); const sc = Math.max(L.w / r.w, L.h / r.h); L.content = { x: (L.w - r.w * sc) / 2, y: (L.h - r.h * sc) / 2, w: r.w * sc, h: r.h * sc }; return L; }) }, icon('fit'), 'Füllen'),
-      L.role === 'main' || L.role === 'logo' ? h('button', { class: 'btn sm', title: 'Position und Ausschnitt wieder automatisch bestimmen', onClick: () => { History.change(() => { L.auto = true; autoLayout(set, ab, f); if (L.role === 'logo' && typeof syncLogoFrom === 'function') syncLogoFrom(set, f, ab); }); toast('Automatik angewendet.'); } }, icon('magic'), 'Automatisch') : null));
+      L.role === 'main' || L.role === 'logo' ? h('button', { class: 'btn sm', title: 'Position und Ausschnitt wieder automatisch bestimmen', onClick: () => { History.change(() => { L.auto = true; autoLayout(set, ab, f); if (L.role === 'logo' && typeof syncLogoFrom === 'function') syncLogoFrom(set, f, ab); }); toast('Automatik angewendet.'); } }, icon('magic'), 'Automatisch') : null),
+    L.role === 'logo' && f.hasLogo && typeof syncLogoSwitch === 'function' ? syncLogoSwitch(set) : null);
   return s;
 }
 function gradientProps(L) {
@@ -3029,7 +3037,8 @@ function gradientProps(L) {
     h('div', { style: { display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' } },
       h('button', { class: 'btn sm', title: 'Start- und Endpunkt tauschen', onClick: () => Editor.change(() => { L.stops = [L.stops[1], L.stops[0]]; return L; }) }, icon('swap'), 'Umkehren'),
       L.role === 'logoGradient' ? h('button', { class: 'btn sm', title: 'Verlauf wieder automatisch hinter dem Logo ausrichten', onClick: () => { History.change(() => { L.auto = true; placeGradient(L, Editor.fmt, Editor.ab); L.visible = true; L.auto = false; if (typeof syncLogoFrom === 'function') syncLogoFrom(Editor.set, Editor.fmt, Editor.ab); }); } }, icon('magic'), 'Am Logo ausrichten') : null),
-    h('div', { class: 'muted small', style: { marginTop: '8px' } }, Editor.drawGradientUI ? 'Punkte direkt auf der Arbeitsfläche ziehen.' : ''));
+    h('div', { class: 'muted small', style: { marginTop: '8px' } }, Editor.drawGradientUI ? 'Punkte direkt auf der Arbeitsfläche ziehen (Shift: 45°-Schritte). Pipette nimmt eine Farbe aus dem Bild auf.' : ''),
+    L.role === 'logoGradient' && Editor.fmt.hasLogo && typeof syncLogoSwitch === 'function' ? syncLogoSwitch(Editor.set) : null);
 }
 function textProps(L) {
   const ta = h('textarea', { class: 'inp', id: 'propText', rows: 3, style: { width: '100%' }, value: L.text });
@@ -3067,8 +3076,7 @@ function artboardProps(box) {
       items.push(h('div', { class: 'note ' + (rd.need ? 'info' : ''), style: { marginBottom: '8px' } }, icon(rd.need ? 'gradient' : 'check'),
         h('span', null, rd.need ? `Hintergrund hinter dem Logo ist ${rd.busy * 100 > settings.readability.maxBusy ? 'unruhig' : 'kontrastarm'} (Kontrast ${String(rd.contrast).replace('.', ',')} : 1) – Verlauf wurde automatisch gesetzt.` : `Logo gut lesbar (Kontrast ${String(rd.contrast).replace('.', ',')} : 1) – kein Verlauf nötig.`)));
     }
-    items.push(h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: set.syncLogo, onChange: (e) => History.change(() => { set.syncLogo = e.target.checked; }) }), h('i'),
-      h('span', { class: 'small' }, 'Logo- und Verlaufsänderungen auf alle Logo-Formate dieses Sets übertragen')));
+    if (typeof syncLogoSwitch === 'function') items.push(syncLogoSwitch(set));
     box.append(sec('Logo', items));
   }
   const warns = artboardWarnings(set, f);
@@ -3088,6 +3096,418 @@ function artboardProps(box) {
       h('dt', null, h('kbd', null, 'Strg+Z')), h('dd', null, 'Rückgängig'),
       h('dt', null, h('kbd', null, 'Strg+0')), h('dd', null, 'Einpassen'),
       h('dt', null, h('kbd', null, 'Bild ↑↓')), h('dd', null, 'Format wechseln'))));
+}
+
+/* ======================= 12b  Editor: Verlauf, Pipette, Einrasten, Messen ======================= */
+const GUIDE = '#ff2e3b';
+const R = (r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, r: r.x + r.w, b: r.y + r.h, cx: r.x + r.w / 2, cy: r.y + r.h / 2 });
+function intersectRect(a, b) {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y), r = Math.min(a.x + a.w, b.x + b.w), bt = Math.min(a.y + a.h, b.y + b.h);
+  return r > x && bt > y ? { x, y, w: r - x, h: bt - y } : null;
+}
+
+Object.assign(Editor, {
+  /* ---------- Verlauf auf der Arbeitsfläche ---------- */
+  gradPoints(L) {
+    if (L.kind === 'radial') return [
+      { id: 'center', x: L.p1.x, y: L.p1.y, stop: 0 },
+      { id: 'rx', x: L.p1.x + L.rx, y: L.p1.y, stop: 1 },
+      { id: 'ry', x: L.p1.x, y: L.p1.y + L.ry, stop: 1 },
+    ];
+    return [{ id: 'p1', x: L.p1.x, y: L.p1.y, stop: 0 }, { id: 'p2', x: L.p2.x, y: L.p2.y, stop: 1 }];
+  },
+  gradHandleAt(L, sx, sy) {
+    for (const p of this.gradPoints(L).reverse()) { const s = this.toScr(p.x, p.y); if (Math.hypot(sx - s.x, sy - s.y) <= 10) return p.id; }
+    return null;
+  },
+  drawGradientUI(L) {
+    const ctx = this.ctx;
+    const pts = this.gradPoints(L).map((p) => Object.assign({}, p, this.toScr(p.x, p.y)));
+    ctx.save();
+    const line = (a, b) => {
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 3.5; ctx.stroke();
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.stroke();
+    };
+    if (L.kind === 'radial') {
+      const c = pts[0];
+      ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.ellipse(c.x, c.y, Math.abs(L.rx * this.view.zoom), Math.abs(L.ry * this.view.zoom), 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+      line(c, pts[1]); line(c, pts[2]);
+    } else line(pts[0], pts[1]);
+    for (const p of pts) {
+      const st = L.stops[p.stop];
+      const active = this.drag && this.drag.type === 'grad' && this.drag.which === p.id;
+      ctx.beginPath(); ctx.arc(p.x, p.y, active ? 9 : 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.beginPath(); ctx.arc(p.x, p.y, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.fillStyle = rgba(st.color, Math.max(0.15, st.alpha)); ctx.fill();
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, active ? 9 : 8, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  },
+  dragGradient(L, d, sx, sy, e, snap) {
+    const st = d.start;
+    let p = this.toArt(sx, sy);
+    if (snap) p = this.snapPoint(p, L);
+    if (d.which === 'p1' || d.which === 'p2') {
+      const other = d.which === 'p1' ? L.p2 : L.p1;
+      if (e.shiftKey) {
+        const a = Math.atan2(p.y - other.y, p.x - other.x), len = Math.hypot(p.x - other.x, p.y - other.y);
+        const q = Math.round(a / (Math.PI / 4)) * (Math.PI / 4);
+        p = { x: other.x + Math.cos(q) * len, y: other.y + Math.sin(q) * len };
+      }
+      L[d.which] = { x: p.x, y: p.y };
+    } else if (d.which === 'center') {
+      L.p1 = { x: p.x, y: p.y };
+    } else if (d.which === 'rx') {
+      L.rx = Math.max(1, Math.abs(p.x - L.p1.x));
+      if (e.shiftKey) L.ry = L.rx * (st.ry / st.rx);
+    } else if (d.which === 'ry') {
+      L.ry = Math.max(1, Math.abs(p.y - L.p1.y));
+      if (e.shiftKey) L.rx = L.ry * (st.rx / st.ry);
+    }
+  },
+  /** Punkt einrasten (Verlaufspunkte): Formatecken, -kanten, -mitte, Ebenenkanten. */
+  snapPoint(p, self) {
+    const t = settings.editor.snapPx / this.view.zoom;
+    const f = this.fmt;
+    const xs = [0, f.width / 2, f.width], ys = [0, f.height / 2, f.height];
+    for (const L of this.ab.layers) {
+      if (L === self || !L.visible) continue;
+      const r = R(L); xs.push(r.x, r.cx, r.r); ys.push(r.y, r.cy, r.b);
+    }
+    let bx = null, by = null;
+    for (const x of xs) if (Math.abs(x - p.x) < t && (bx == null || Math.abs(x - p.x) < Math.abs(bx - p.x))) bx = x;
+    for (const y of ys) if (Math.abs(y - p.y) < t && (by == null || Math.abs(y - p.y) < Math.abs(by - p.y))) by = y;
+    const q = { x: bx ?? p.x, y: by ?? p.y };
+    if (bx != null) this.guides.push({ x1: bx, y1: Math.min(0, q.y), x2: bx, y2: Math.max(f.height, q.y) });
+    if (by != null) this.guides.push({ x1: Math.min(0, q.x), y1: by, x2: Math.max(f.width, q.x), y2: by });
+    return q;
+  },
+
+  /* ---------- Pipette ---------- */
+  pipetteButton(cb) {
+    return h('button', { class: 'ib', title: 'Pipette: Farbe aus dem Bild aufnehmen', onClick: () => { this.pipette = cb; this.updateCursor(); this.updateHint(); this.wrap.focus(); } }, icon('pipette'));
+  },
+  pickColorAt(sx, sy) {
+    const p = this.toArt(sx, sy);
+    const cb = this.pipette;
+    this.cancelPipette();
+    if (!this.inArtboard(p)) { toast('Bitte innerhalb des Formats klicken.', 'warn'); return; }
+    const sel = this.sel;
+    const c = makeCanvas(5, 5), x = ctx2d(c, { willReadFrequently: true });
+    x.fillStyle = '#fff'; x.fillRect(0, 0, 5, 5);
+    x.setTransform(1, 0, 0, 1, -Math.round(p.x) + 2, -Math.round(p.y) + 2);
+    drawArtboard(x, this.ab, 1, { skip: (L) => L === sel || L.type === 'gradient' });
+    const d = x.getImageData(0, 0, 5, 5).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < 25; i++) { r += d[i * 4]; g += d[i * 4 + 1]; b += d[i * 4 + 2]; }
+    const hex = rgbToHex(r / 25, g / 25, b / 25);
+    if (cb) cb(hex);
+    toast(`Farbe ${hex.toUpperCase()} übernommen.`);
+  },
+
+  /* ---------- Einrasten & intelligente Hilfslinien ---------- */
+  snapTargets(self) {
+    const f = this.fmt;
+    const board = { x: 0, y: 0, w: f.width, h: f.height };
+    const xs = [], ys = [];
+    const addRect = (rr, kind) => {
+      const r = R(rr);
+      xs.push({ v: r.x, ref: r, kind }, { v: r.cx, ref: r, kind, center: true }, { v: r.r, ref: r, kind });
+      ys.push({ v: r.y, ref: r, kind }, { v: r.cy, ref: r, kind, center: true }, { v: r.b, ref: r, kind });
+    };
+    addRect(board, 'board');
+    const others = [];
+    for (const L of this.ab.layers) {
+      if (L.id === self.id || !L.visible) continue;
+      const vis = intersectRect(L, board);
+      if (!vis || (Math.abs(vis.w - f.width) < 1 && Math.abs(vis.h - f.height) < 1)) continue;
+      addRect(vis, 'layer'); others.push(R(vis));
+    }
+    return { xs, ys, others, board: R(board) };
+  },
+  snapMove(r, L, lockAxis) {
+    const t = settings.editor.snapPx / this.view.zoom;
+    const T = this.snapTargets(L);
+    const best = (cands, targets) => {
+      let b = null;
+      for (const c of cands) for (const tg of targets) {
+        const d = tg.v - c;
+        if (Math.abs(d) <= t && (!b || Math.abs(d) < Math.abs(b.d) - 1e-6)) b = { d, tg };
+      }
+      return b;
+    };
+    // 1) y-Achse: Kanten/Mitten, sonst gleiche Abstände (Figma-Verhalten)
+    let rr = R(r);
+    let by = lockAxis === 'x' ? null : best([rr.y, rr.cy, rr.b], T.ys);
+    const eqY = lockAxis === 'x' ? null : this.equalSpacing(rr, T, t).y;
+    if (eqY && (!by || Math.abs(eqY.d) < Math.abs(by.d))) by = { d: eqY.d, eq: eqY };
+    const y = r.y + (by ? by.d : 0);
+    // 2) x-Achse mit der bereits eingerasteten y-Position – so ergibt
+    //    „Randabstand links = oben“ exakt gleiche Werte.
+    rr = R({ x: r.x, y, w: r.w, h: r.h });
+    let bx = lockAxis === 'y' ? null : best([rr.x, rr.cx, rr.r], T.xs);
+    let eqX = lockAxis === 'y' ? null : this.equalSpacing(rr, T, t).x;
+    if (eqX && eqX.margin && by && by.eq && by.eq.margin) eqX = null;
+    if (eqX && (!bx || Math.abs(eqX.d) < Math.abs(bx.d))) bx = { d: eqX.d, eq: eqX };
+    const out = { x: r.x + (bx ? bx.d : 0), y, w: r.w, h: r.h };
+    this.collectGuides(R(out), T, bx, by);
+    return out;
+  },
+  /** Gleichabstände: zwischen zwei Nachbarn zentrieren, gleicher Abstand wie ein vorhandenes Paar,
+      und – für Logos wichtig – gleicher Randabstand links/oben bzw. rechts/unten. */
+  equalSpacing(r, T, t) {
+    const res = { x: null, y: null };
+    const B = T.board;
+    const consider = (axis) => {
+      const o = T.others;
+      const ov = (a) => (axis === 'x' ? Math.min(a.b, r.b) - Math.max(a.y, r.y) : Math.min(a.r, r.r) - Math.max(a.x, r.x)) > 0;
+      const lo = (a) => (axis === 'x' ? a.x : a.y), hi = (a) => (axis === 'x' ? a.r : a.b), size = axis === 'x' ? r.w : r.h, pos = axis === 'x' ? r.x : r.y;
+      const row = o.filter(ov);
+      const before = row.filter((a) => hi(a) <= pos + t).sort((a, b) => hi(b) - hi(a))[0];
+      const after = row.filter((a) => lo(a) >= pos + size - t).sort((a, b) => lo(a) - lo(b))[0];
+      const cands = [];
+      if (before && after) {
+        const target = (hi(before) + lo(after) - size) / 2;
+        cands.push({ d: target - pos, gaps: [[hi(before), target], [target + size, lo(after)]] });
+      }
+      // gleiche Lücke wie ein vorhandenes Paar
+      for (let i = 0; i < row.length; i++) for (let j = 0; j < row.length; j++) {
+        const a = row[i], b = row[j];
+        const g = lo(b) - hi(a);
+        if (a === b || g <= 0) continue;
+        if (before && before !== a && before !== b) cands.push({ d: hi(before) + g - pos, gaps: [[hi(a), lo(b)], [hi(before), hi(before) + g]] });
+        if (after && after !== a && after !== b) cands.push({ d: lo(after) - g - size - pos, gaps: [[hi(a), lo(b)], [lo(after) - g, lo(after)]] });
+      }
+      // gleicher Randabstand zur anderen Achse (z. B. Logo: links = oben)
+      const near = axis === 'x' ? (r.x < B.w / 3 ? 'start' : r.r > (B.w * 2) / 3 ? 'end' : null) : (r.y < B.h / 3 ? 'start' : r.b > (B.h * 2) / 3 ? 'end' : null);
+      const otherGap = axis === 'x' ? (r.y < B.h / 3 ? r.y : r.b > (B.h * 2) / 3 ? B.h - r.b : null) : (r.x < B.w / 3 ? r.x : r.r > (B.w * 2) / 3 ? B.w - r.r : null);
+      if (near && otherGap != null && otherGap > 0) {
+        const target = near === 'start' ? otherGap : (axis === 'x' ? B.w : B.h) - size - otherGap;
+        cands.push({ d: target - pos, margin: true, otherGap });
+      }
+      let best = null;
+      for (const c of cands) if (Math.abs(c.d) <= t && (!best || Math.abs(c.d) < Math.abs(best.d))) best = c;
+      return best;
+    };
+    res.x = consider('x'); res.y = consider('y');
+    return res;
+  },
+  collectGuides(r, T, bx, by) {
+    const eps = 0.5;
+    const gs = this.guides;
+    // Kanten/Mitten, die nach dem Einrasten übereinstimmen
+    for (const tg of T.xs) {
+      if (![r.x, r.cx, r.r].some((v) => Math.abs(v - tg.v) < eps)) continue;
+      const y1 = Math.min(r.y, tg.ref.y), y2 = Math.max(r.b, tg.ref.b);
+      gs.push({ x1: tg.v, y1, x2: tg.v, y2 });
+    }
+    for (const tg of T.ys) {
+      if (![r.y, r.cy, r.b].some((v) => Math.abs(v - tg.v) < eps)) continue;
+      const x1 = Math.min(r.x, tg.ref.x), x2 = Math.max(r.r, tg.ref.r);
+      gs.push({ x1, y1: tg.v, x2, y2: tg.v });
+    }
+    const addGaps = (eq, axis) => {
+      if (!eq) return;
+      if (eq.margin) {
+        if (axis === 'x') { const left = r.x < T.board.w / 2; gs.push({ gap: true, x1: left ? 0 : r.r, y1: r.cy, x2: left ? r.x : T.board.w, y2: r.cy }); }
+        else { const top = r.y < T.board.h / 2; gs.push({ gap: true, x1: r.cx, y1: top ? 0 : r.b, x2: r.cx, y2: top ? r.y : T.board.h }); }
+        if (axis === 'x') { const top = r.y < T.board.h / 2; gs.push({ gap: true, x1: r.cx, y1: top ? 0 : r.b, x2: r.cx, y2: top ? r.y : T.board.h }); }
+        else { const left = r.x < T.board.w / 2; gs.push({ gap: true, x1: left ? 0 : r.r, y1: r.cy, x2: left ? r.x : T.board.w, y2: r.cy }); }
+        return;
+      }
+      for (const [a, b] of eq.gaps) {
+        if (axis === 'x') gs.push({ gap: true, x1: a, y1: r.cy, x2: b, y2: r.cy });
+        else gs.push({ gap: true, x1: r.cx, y1: a, x2: r.cx, y2: b });
+      }
+    };
+    if (bx && bx.eq) addGaps(bx.eq, 'x');
+    if (by && by.eq) addGaps(by.eq, 'y');
+  },
+  snapResize(r, L, handle) {
+    const t = settings.editor.snapPx / this.view.zoom;
+    const T = this.snapTargets(L);
+    const rr = R(r);
+    const ex = handle.includes('w') ? rr.x : handle.includes('e') ? rr.r : null;
+    const ey = handle.includes('n') ? rr.y : handle.includes('s') ? rr.b : null;
+    const best = (v, ts) => { let b = null; if (v == null) return null; for (const tg of ts) { const d = tg.v - v; if (Math.abs(d) <= t && (!b || Math.abs(d) < Math.abs(b))) b = d; } return b; };
+    const dx = best(ex, T.xs), dy = best(ey, T.ys);
+    if (dx == null && dy == null) return null;
+    return { dx: dx || 0, dy: dy || 0, T };
+  },
+  drawGuides() {
+    if (!this.guides.length) return;
+    const ctx = this.ctx;
+    ctx.save();
+    for (const g of this.guides) {
+      const a = this.toScr(g.x1, g.y1), b = this.toScr(g.x2, g.y2);
+      ctx.strokeStyle = GUIDE; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(Math.round(a.x) + 0.5, Math.round(a.y) + 0.5); ctx.lineTo(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5); ctx.stroke();
+      if (g.gap) {
+        this.drawEndTicks(a, b);
+        this.drawMeasureLabel((a.x + b.x) / 2, (a.y + b.y) / 2, fmtVal(Math.hypot(g.x2 - g.x1, g.y2 - g.y1)));
+      } else {
+        for (const p of [a, b]) { ctx.beginPath(); ctx.moveTo(p.x - 3, p.y - 3); ctx.lineTo(p.x + 3, p.y + 3); ctx.moveTo(p.x + 3, p.y - 3); ctx.lineTo(p.x - 3, p.y + 3); ctx.stroke(); }
+      }
+    }
+    ctx.restore();
+  },
+  drawEndTicks(a, b) {
+    const ctx = this.ctx, vert = Math.abs(a.x - b.x) < Math.abs(a.y - b.y);
+    ctx.beginPath();
+    for (const p of [a, b]) { if (vert) { ctx.moveTo(p.x - 4, p.y); ctx.lineTo(p.x + 4, p.y); } else { ctx.moveTo(p.x, p.y - 4); ctx.lineTo(p.x, p.y + 4); } }
+    ctx.stroke();
+  },
+  drawMeasureLabel(x, y, text) {
+    const ctx = this.ctx;
+    ctx.save(); ctx.font = '600 11px system-ui, "Segoe UI", sans-serif';
+    const tw = ctx.measureText(text).width + 10, th = 18;
+    ctx.fillStyle = GUIDE; ctx.beginPath(); ctx.roundRect(Math.round(x - tw / 2), Math.round(y - th / 2), tw, th, 3); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.fillText(text, Math.round(x), Math.round(y) + 0.5);
+    ctx.restore();
+  },
+
+  /* ---------- Abstände messen (Alt gedrückt halten) ---------- */
+  updateMeasure() {
+    if (!this.keys.alt || this.drag || !this.mouse.inside || UI.view !== 'editor') { if (this.measure) { this.measure = null; this.requestDraw(); } return; }
+    const f = this.fmt, board = { x: 0, y: 0, w: f.width, h: f.height };
+    const p = this.toArt(this.mouse.x, this.mouse.y);
+    let A = this.sel;
+    let hov = this.hitLayer(p, { includeLocked: true, exclude: A ? A.id : null });
+    if (!A) { if (!hov) { this.measure = null; this.requestDraw(); return; } A = hov; hov = null; }
+    const a = intersectRect(A, board) || rectOf(A);
+    const b = (hov && intersectRect(hov, board)) || board;
+    this.measure = { a, b, lines: measureLines(R(a), R(b)), refIsBoard: !hov || (Math.abs(b.w - f.width) < 1 && Math.abs(b.h - f.height) < 1) };
+    this.requestDraw();
+  },
+  drawMeasure() {
+    const m = this.measure; if (!m) return;
+    const ctx = this.ctx;
+    this.strokeRect(this.scrRect(m.a), ACCENT, 1.5);
+    if (!m.refIsBoard) this.strokeRect(this.scrRect(m.b), GUIDE, 1);
+    ctx.save(); ctx.strokeStyle = GUIDE; ctx.lineWidth = 1;
+    for (const l of m.lines) {
+      if (l.len < 0.05) continue;
+      const a = this.toScr(l.x1, l.y1), b = this.toScr(l.x2, l.y2);
+      ctx.beginPath(); ctx.moveTo(Math.round(a.x) + 0.5, Math.round(a.y) + 0.5); ctx.lineTo(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5); ctx.stroke();
+      this.drawEndTicks(a, b);
+      for (const ext of l.ext || []) {
+        const p1 = this.toScr(ext.x1, ext.y1), p2 = this.toScr(ext.x2, ext.y2);
+        ctx.save(); ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke(); ctx.restore();
+      }
+    }
+    ctx.restore();
+    for (const l of m.lines) {
+      if (l.len < 0.05) continue;
+      const a = this.toScr(l.x1, l.y1), b = this.toScr(l.x2, l.y2);
+      this.drawMeasureLabel((a.x + b.x) / 2, (a.y + b.y) / 2, fmtVal(l.len));
+    }
+  },
+});
+/** Messlinien zwischen Rechteck a (Auswahl) und b (Ziel). Werte in Exportpixeln. */
+function measureLines(a, b) {
+  const out = [];
+  const push = (x1, y1, x2, y2, ext) => out.push({ x1, y1, x2, y2, len: Math.hypot(x2 - x1, y2 - y1), ext });
+  const inside = (i, o) => i.x >= o.x - 0.01 && i.y >= o.y - 0.01 && i.r <= o.r + 0.01 && i.b <= o.b + 0.01;
+  if (inside(a, b) || inside(b, a)) {
+    const I = inside(a, b) ? a : b, O = I === a ? b : a;
+    push(O.x, I.cy, I.x, I.cy); push(I.r, I.cy, O.r, I.cy);
+    push(I.cx, O.y, I.cx, I.y); push(I.cx, I.b, I.cx, O.b);
+    return out;
+  }
+  // horizontal
+  const oy0 = Math.max(a.y, b.y), oy1 = Math.min(a.b, b.b);
+  const ym = oy1 > oy0 ? (oy0 + oy1) / 2 : a.cy;
+  const extY = (x) => (oy1 > oy0 ? [] : [{ x1: x, y1: ym, x2: x, y2: ym < b.y ? b.y : b.b }]);
+  if (a.r <= b.x) push(a.r, ym, b.x, ym, extY(b.x));
+  else if (b.r <= a.x) push(b.r, ym, a.x, ym, extY(b.r));
+  else {
+    if (Math.abs(a.x - b.x) > 0.01) push(Math.min(a.x, b.x), a.cy, Math.max(a.x, b.x), a.cy);
+    if (Math.abs(a.r - b.r) > 0.01) push(Math.min(a.r, b.r), a.cy, Math.max(a.r, b.r), a.cy);
+  }
+  // vertikal
+  const ox0 = Math.max(a.x, b.x), ox1 = Math.min(a.r, b.r);
+  const xm = ox1 > ox0 ? (ox0 + ox1) / 2 : a.cx;
+  const extX = (y) => (ox1 > ox0 ? [] : [{ x1: xm, y1: y, x2: xm < b.x ? b.x : b.r, y2: y }]);
+  if (a.b <= b.y) push(xm, a.b, xm, b.y, extX(b.y));
+  else if (b.b <= a.y) push(xm, b.b, xm, a.y, extX(b.b));
+  else {
+    if (Math.abs(a.y - b.y) > 0.01) push(a.cx, Math.min(a.y, b.y), a.cx, Math.max(a.y, b.y));
+    if (Math.abs(a.b - b.b) > 0.01) push(a.cx, Math.min(a.b, b.b), a.cx, Math.max(a.b, b.b));
+  }
+  return out;
+}
+
+/* ======================= 12c  Logo-Änderungen übertragen ======================= */
+/** Überträgt Logo (Position, Größe, Abstand) und Logo-Verlauf auf alle anderen
+    Logo-Formate des Sets. Abstände werden über den nächstgelegenen Anker (links/
+    mittig/rechts bzw. oben/mittig/unten) übertragen, Größen relativ zur Formatbreite. */
+function syncLogoFrom(set, f, ab) {
+  if (!set || !set.syncLogo || !f.hasLogo) return 0;
+  const src = ab.layers.find((l) => l.role === 'logo');
+  if (!src) return 0;
+  const sg = ab.layers.find((l) => l.role === 'logoGradient');
+  let n = 0;
+  for (const g of project.formats) {
+    if (g.id === f.id || !g.hasLogo) continue;
+    const tb = set.artboards[g.id];
+    if (!tb) continue;
+    const dst = tb.layers.find((l) => l.role === 'logo');
+    if (!dst) continue;
+    mapLogoLayer(src, f, dst, g);
+    let dg = tb.layers.find((l) => l.role === 'logoGradient');
+    if (sg) {
+      if (!dg) { dg = newGradientLayer(g, 'logoGradient'); tb.layers.splice(tb.layers.indexOf(dst), 0, dg); }
+      mapGradientLayer(sg, src, f, dg, dst, g, tb);
+    } else if (dg) tb.layers = tb.layers.filter((l) => l !== dg);
+    // Hintergrund im Zielformat kann anders sein → Lesbarkeit neu bewerten (nur Info)
+    const rd = analyzeReadability(tb, dst, null);
+    tb.info = tb.info || {};
+    if (rd) tb.info.readability = Object.assign({}, tb.info.readability || {}, { contrast: round2(rd.contrast), busy: round2(rd.busy), applicable: rd.applicable });
+    n++;
+  }
+  return n;
+}
+function mapLogoLayer(src, f, dst, g) {
+  dst.assetId = src.assetId;
+  dst.opacity = src.opacity; dst.visible = src.visible; dst.lockAspect = src.lockAspect;
+  if (src.auto) { dst.auto = true; placeLogo(dst, g); return; }
+  const k = g.width / f.width;
+  const ks = settings.logo.marginUnit === '%' ? k : 1;
+  const w = src.w * k, hh = src.h * k;
+  const anchor = (pos, size, total) => {
+    const dStart = pos, dEnd = total - (pos + size), dMid = pos + size / 2 - total / 2;
+    const m = Math.min(Math.abs(dStart), Math.abs(dEnd), Math.abs(dMid));
+    return m === Math.abs(dStart) ? ['start', dStart] : m === Math.abs(dEnd) ? ['end', dEnd] : ['mid', dMid];
+  };
+  const place = ([kind, d], size, total) => (kind === 'start' ? d * ks : kind === 'end' ? total - size - d * ks : total / 2 + d * ks - size / 2);
+  dst.x = place(anchor(src.x, src.w, f.width), w, g.width);
+  dst.y = place(anchor(src.y, src.h, f.height), hh, g.height);
+  dst.w = w; dst.h = hh;
+  dst.content = { x: src.content.x * k, y: src.content.y * k, w: src.content.w * k, h: src.content.h * k };
+  dst.auto = false;
+}
+function mapGradientLayer(sg, srcLogo, f, dg, dstLogo, g, tb) {
+  dg.kind = sg.kind; dg.stops = clone(sg.stops); dg.smooth = sg.smooth; dg.opacity = sg.opacity; dg.visible = sg.visible;
+  if (sg.auto) { dg.auto = true; placeGradient(dg, g, tb); dg.visible = sg.visible && dg.visible; return; }
+  const s = dstLogo.w / Math.max(1e-6, srcLogo.w);
+  const map = (p) => ({ x: dstLogo.x + (p.x - srcLogo.x) * s, y: dstLogo.y + (p.y - srcLogo.y) * s });
+  dg.p1 = map(sg.p1); dg.p2 = map(sg.p2); dg.rx = sg.rx * s; dg.ry = sg.ry * s;
+  const full = Math.abs(sg.x) < 1 && Math.abs(sg.y) < 1 && Math.abs(sg.w - f.width) < 1 && Math.abs(sg.h - f.height) < 1;
+  if (full) { dg.x = 0; dg.y = 0; dg.w = g.width; dg.h = g.height; }
+  else { const a = map({ x: sg.x, y: sg.y }); dg.x = a.x; dg.y = a.y; dg.w = sg.w * s; dg.h = sg.h * s; }
+  dg.auto = false;
+}
+function syncLogoSwitch(set) {
+  const others = project.formats.filter((g) => g.hasLogo && g.id !== UI.formatId && set.artboards[g.id]).map((g) => g.name);
+  if (!others.length) return null;
+  return h('label', { class: 'switch', style: { marginTop: '8px' }, title: 'Formate ohne Logo bleiben unberührt' },
+    h('input', { type: 'checkbox', checked: set.syncLogo, onChange: (e) => { History.change(() => { set.syncLogo = e.target.checked; if (set.syncLogo) syncLogoFrom(set, Editor.fmt, Editor.ab); }); toast(set.syncLogo ? `Logo-Änderungen werden auf ${others.join(', ')} übertragen.` : 'Übertragen ausgeschaltet.'); } }),
+    h('i'), h('span', { class: 'small' }, `Auf alle Logo-Formate übertragen (${others.join(', ')})`));
 }
 
 /* ======================= 13  Tastatur ======================= */
