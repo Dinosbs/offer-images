@@ -266,7 +266,7 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
 .menu hr{border:0;border-top:1px solid var(--border);margin:4px 0}
 
 /* ---------- Toasts & Drop-Overlay ---------- */
-#toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center;z-index:200;pointer-events:none}
+#toasts{position:fixed;left:50%;bottom:58px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center;z-index:200;pointer-events:none}
 .toast{background:#222;color:#fff;padding:9px 14px;border-radius:8px;box-shadow:var(--shadow);font-size:13px;animation:pop .15s;max-width:560px;display:flex;align-items:center;gap:8px}
 .toast.warn{background:#8a4b00}
 .toast.err{background:#b3261e}
@@ -878,10 +878,10 @@ function syncArtboards(set) {
     let changed = false;
     const want = set.assign[f.id];
     let main = ab.layers.find((l) => l.role === 'main');
-    if (want && !main) { ab.layers.unshift(newMainLayer(want, f)); changed = true; }
+    if (want && !main && !ab.mainRemoved) { ab.layers.unshift(newMainLayer(want, f)); changed = true; }
     else if (main && want && main.assetId !== want) { replaceLayerAsset(main, want); changed = true; }
     const logo = ab.layers.find((l) => l.role === 'logo');
-    const wantLogo = f.hasLogo && project.logoId && assetStore.has(project.logoId);
+    const wantLogo = f.hasLogo && project.logoId && assetStore.has(project.logoId) && !ab.logoRemoved;
     if (wantLogo && !logo) {
       if (!ab.layers.some((l) => l.role === 'logoGradient')) ab.layers.push(newGradientLayer(f, 'logoGradient'));
       ab.layers.push(newLogoLayer(project.logoId, f));
@@ -1703,8 +1703,9 @@ function dropAssetOnArtboard(set, f, id) {
   assignImage(set, f, id);
 }
 function assignImage(set, f, id) {
-  if (set.assign[f.id] === id) return;
-  History.change(() => { set.assign[f.id] = id; syncArtboards(set); });
+  const ab = set.artboards[f.id];
+  if (set.assign[f.id] === id && (!ab || !ab.mainRemoved)) return;
+  History.change(() => { set.assign[f.id] = id; if (ab) delete ab.mainRemoved; syncArtboards(set); });
 }
 function distributeInOrder() {
   const imgs = imageIds(); const set = project.sets[0];
@@ -1713,12 +1714,21 @@ function distributeInOrder() {
   toast('Bilder der Reihe nach auf die Formate verteilt.');
 }
 function reautoArtboard(set, f) {
-  History.change(() => { const ab = set.artboards[f.id]; if (ab) autoLayout(set, ab, f, true); });
+  History.change(() => {
+    const ab = set.artboards[f.id]; if (!ab) return;
+    delete ab.mainRemoved; delete ab.logoRemoved;
+    syncArtboards(set);
+    autoLayout(set, set.artboards[f.id], f, true);
+  });
   toast(`Automatik für „${f.name}“ neu angewendet.`);
 }
 async function reautoSet(set) {
   if (!(await confirmDialog(`Automatik für alle Formate von „${set.name}“ neu anwenden? Manuelle Änderungen an Bild, Logo und Verlauf werden zurückgesetzt.`, 'Neu anwenden'))) return;
-  History.change(() => { for (const f of project.formats) { const ab = set.artboards[f.id]; if (ab) autoLayout(set, ab, f, true); } });
+  History.change(() => {
+    for (const ab of Object.values(set.artboards)) { delete ab.mainRemoved; delete ab.logoRemoved; }
+    syncArtboards(set);
+    for (const f of project.formats) { const ab = set.artboards[f.id]; if (ab) autoLayout(set, ab, f, true); }
+  });
 }
 function switchMode(mode) {
   if (project.mode === mode) return;
@@ -1818,14 +1828,9 @@ function renderRight() {
     h('div', { class: 'muted small', style: { marginTop: '6px', textAlign: 'center' } }, `${n} Datei${n === 1 ? '' : 'en'} · ${ex.type === 'png' ? 'PNG' : 'JPEG ' + ex.quality + ' %'}`)));
 }
 
-/* ---------- Editor-Platzhalter (wird in Etappe b ersetzt) ---------- */
-function openEditor(setId, formatId) {
-  const set = setById(setId), f = fmtById(formatId);
-  if (!set || !f) return;
-  const cv = h('canvas', { style: { display: 'block', maxWidth: '100%', borderRadius: '6px' } });
-  const sz = { w: Math.min(860, window.innerWidth - 120) }; sz.h = sz.w * f.height / f.width;
-  renderThumb(cv, set.artboards[f.id], f, sz.w, sz.h);
-  modal({ title: `${set.name} · ${f.nr} ${f.name}`, wide: true, body: cv });
+function openEditor(setId, formatId, layerId) {
+  if (!setById(setId) || !fmtById(formatId)) return;
+  Editor.open(setId, formatId, layerId);
 }
 async function quickExportOne(set, f) {
   busy(true, 'Exportiere …');
@@ -2075,6 +2080,1014 @@ function setupDnD() {
     if (UI.view === 'editor' && typeof Editor !== 'undefined' && Editor.onFileDrop && Editor.onFileDrop(e)) return;
     importFiles(e.dataTransfer.files, target === 'images' ? 'images' : target);
   });
+}
+
+/* ======================= 12  Editor ======================= */
+const HANDLE = 8;
+const CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' };
+const ACCENT = '#0d99ff';
+const rectOf = (L) => ({ x: L.x, y: L.y, w: L.w, h: L.h });
+const contentAbs = (L) => ({ x: L.x + L.content.x, y: L.y + L.content.y, w: L.content.w, h: L.content.h });
+const isImgLayer = (L) => L && (L.type === 'image' || L.type === 'logo');
+function fmtVal(v) { const r = Math.round(v * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1).replace('.', ','); }
+function coversFrame(L) {
+  const c = L.content;
+  return c.x <= 0.5 && c.y <= 0.5 && c.x + c.w >= L.w - 0.5 && c.y + c.h >= L.h - 0.5;
+}
+/** Neues Rechteck aus Anfasser + Verschiebung. Shift → proportional, Alt → vom Mittelpunkt. */
+function computeResize(handle, o, dx, dy, proportional, fromCenter, minSize = 1) {
+  const L = handle.includes('w'), R = handle.includes('e'), T = handle.includes('n'), B = handle.includes('s');
+  const f = fromCenter ? 2 : 1;
+  let w = o.w + (R ? dx * f : 0) - (L ? dx * f : 0);
+  let hh = o.h + (B ? dy * f : 0) - (T ? dy * f : 0);
+  w = Math.max(minSize, w); hh = Math.max(minSize, hh);
+  if (proportional) {
+    const ar = o.w / o.h;
+    if ((L || R) && (T || B)) { if (w / o.w > hh / o.h) hh = w / ar; else w = hh * ar; }
+    else if (L || R) hh = w / ar;
+    else w = hh * ar;
+  }
+  let x, y;
+  if (fromCenter) { x = o.x + (o.w - w) / 2; y = o.y + (o.h - hh) / 2; }
+  else {
+    x = L ? o.x + o.w - w : o.x;
+    y = T ? o.y + o.h - hh : o.y;
+  }
+  return { x, y, w, h: hh };
+}
+/** Wendet ein neues Rahmen-Rechteck an. uniform: Inhalt/Verlauf skaliert mit. */
+function applyRect(L, start, r, uniform) {
+  const sx = r.w / start.w, sy = r.h / start.h;
+  if (isImgLayer(L)) {
+    const c = start.content;
+    if (uniform) {
+      L.content = { x: c.x * sx, y: c.y * sx, w: c.w * sx, h: c.h * sx };
+    } else {
+      // Rahmen neu zuschneiden (wie Figma „Fill“): Inhalt bleibt, wird nur so weit
+      // vergrößert, dass er den neuen Rahmen weiterhin ausfüllt.
+      let ax = start.x + c.x, ay = start.y + c.y, aw = c.w, ah = c.h;
+      if (coversFrame(start)) {
+        const need = Math.max(r.w / aw, r.h / ah, 1);
+        if (need > 1) {
+          const fcx = r.x + r.w / 2, fcy = r.y + r.h / 2, u = (fcx - ax) / aw, v = (fcy - ay) / ah;
+          aw *= need; ah *= need; ax = fcx - u * aw; ay = fcy - v * ah;
+        }
+        ax = clamp(ax, r.x + r.w - aw, r.x); ay = clamp(ay, r.y + r.h - ah, r.y);
+      }
+      L.content = { x: ax - r.x, y: ay - r.y, w: aw, h: ah };
+    }
+  } else if (L.type === 'gradient') {
+    const map = (p) => ({ x: r.x + (p.x - start.x) * sx, y: r.y + (p.y - start.y) * sy });
+    L.p1 = map(start.p1); L.p2 = map(start.p2); L.rx = start.rx * sx; L.ry = start.ry * sy;
+  } else if (L.type === 'text' && uniform) {
+    L.size = Math.max(4, start.size * sx);
+  }
+  L.x = r.x; L.y = r.y; L.w = r.w; L.h = r.h;
+}
+function moveLayer(L, start, dx, dy) {
+  L.x = start.x + dx; L.y = start.y + dy;
+  if (L.type === 'gradient') { L.p1 = { x: start.p1.x + dx, y: start.p1.y + dy }; L.p2 = { x: start.p2.x + dx, y: start.p2.y + dy }; }
+}
+function gradientAlphaAt(L, p) {
+  let t;
+  if (L.kind === 'radial') t = Math.hypot((p.x - L.p1.x) / Math.max(1, L.rx), (p.y - L.p1.y) / Math.max(1, L.ry));
+  else {
+    const dx = L.p2.x - L.p1.x, dy = L.p2.y - L.p1.y, d2 = dx * dx + dy * dy || 1;
+    t = ((p.x - L.p1.x) * dx + (p.y - L.p1.y) * dy) / d2;
+  }
+  t = clamp(t, 0, 1);
+  const e = L.smooth ? t * t * (3 - 2 * t) : t;
+  return lerp(L.stops[0].alpha, L.stops[1].alpha, e) * L.opacity;
+}
+function fitTextHeight(L) {
+  const c = fitTextHeight.c || (fitTextHeight.c = makeCanvas(4, 4).getContext('2d'));
+  c.font = textFont(L);
+  const lines = wrapText(c, L.text, L.w).length;
+  L.h = Math.max(L.size * 1.1, lines * L.size * (L.lineHeight || 1.2));
+}
+
+const Editor = {
+  cv: null, ctx: null, wrap: null, dpr: 1, cw: 0, ch: 0,
+  view: { zoom: 1, panX: 0, panY: 0 },
+  selId: null, hoverId: null, crop: false, drag: null, needFit: true, _raf: 0,
+  keys: { space: false, alt: false, mod: false, shift: false },
+  mouse: { x: -1, y: -1, inside: false },
+  guides: [], measure: null, pipette: null,
+  get set() { return setById(UI.setId); },
+  get fmt() { return fmtById(UI.formatId); },
+  get ab() { const s = this.set; return s && UI.formatId ? s.artboards[UI.formatId] : null; },
+  get sel() { const ab = this.ab; return ab && this.selId ? ab.layers.find((l) => l.id === this.selId) || null : null; },
+  layerById(id) { const ab = this.ab; return ab ? ab.layers.find((l) => l.id === id) : null; },
+
+  init() {
+    this.cv = $('#cv'); this.ctx = this.cv.getContext('2d'); this.wrap = $('#canvasWrap');
+    new ResizeObserver(() => { if (UI.view === 'editor') { this.resize(); this.draw(); } }).observe(this.wrap);
+    const cv = this.cv;
+    cv.addEventListener('pointerdown', (e) => this.onDown(e));
+    cv.addEventListener('pointermove', (e) => this.onMove(e));
+    cv.addEventListener('pointerup', (e) => this.onUp(e));
+    cv.addEventListener('pointercancel', (e) => this.onUp(e));
+    cv.addEventListener('dblclick', (e) => this.onDbl(e));
+    cv.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    cv.addEventListener('pointerleave', () => { if (!this.drag) { this.mouse.inside = false; this.hoverId = null; this.measure = null; this.requestDraw(); } });
+    cv.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('blur', () => { this.keys = { space: false, alt: false, mod: false, shift: false }; this.measure = null; this.updateCursor(); this.requestDraw(); });
+    this.wrap.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('application/x-bsg-asset')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+    this.wrap.addEventListener('drop', (e) => {
+      const id = e.dataTransfer.getData('application/x-bsg-asset');
+      if (!id) return;
+      e.preventDefault(); e.stopPropagation();
+      const r = this.cv.getBoundingClientRect();
+      this.dropAsset(id, this.toArt(e.clientX - r.left, e.clientY - r.top));
+    });
+  },
+  open(setId, formatId, layerId) {
+    const prev = this.sel;
+    const prevRole = prev && prev.role;
+    UI.setId = setId; UI.formatId = formatId; UI.view = 'editor';
+    this.crop = false; this.drag = null; this.guides = []; this.measure = null;
+    const ab = this.ab;
+    this.selId = null;
+    if (layerId && ab && ab.layers.some((l) => l.id === layerId)) this.selId = layerId;
+    else if (prevRole && ab) { const L = ab.layers.find((l) => l.role === prevRole); if (L) this.selId = L.id; }
+    this.needFit = true;
+    UI.refresh();
+  },
+  gotoFormat(dir) {
+    const fm = activeFormats(); const i = fm.findIndex((f) => f.id === UI.formatId);
+    const n = fm[i + dir];
+    if (n) this.open(UI.setId, n.id);
+  },
+  afterRestore() {
+    if (UI.view !== 'editor') return;
+    if (this.selId && !this.sel) this.selId = null;
+    if (!this.sel) this.crop = false;
+  },
+  select(id) {
+    if (this.selId === id) return;
+    this.selId = id; this.crop = false;
+    UI.refresh('left', 'right');
+    this.requestDraw();
+  },
+
+  /* ---------- Ansicht ---------- */
+  render() { renderEditorBar(); this.resize(); this.draw(); this.updateHint(); },
+  resize() {
+    const r = this.wrap.getBoundingClientRect();
+    this.dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(r.width)), hh = Math.max(1, Math.round(r.height));
+    if (w !== this.cw || hh !== this.ch || this.cv.width !== Math.round(w * this.dpr)) {
+      this.cw = w; this.ch = hh;
+      this.cv.width = Math.round(w * this.dpr); this.cv.height = Math.round(hh * this.dpr);
+    }
+    if (this.needFit && w > 20 && hh > 20) this.fit();
+  },
+  fit() {
+    const f = this.fmt; if (!f || this.cw < 20) return;
+    const pad = 48;
+    this.view.zoom = clamp(Math.min((this.cw - pad * 2) / f.width, (this.ch - pad * 2) / f.height), 0.01, 16);
+    this.view.panX = (this.cw - f.width * this.view.zoom) / 2;
+    this.view.panY = (this.ch - f.height * this.view.zoom) / 2 + 8;
+    this.needFit = false;
+    this.updateZoomInd();
+    this.requestDraw();
+  },
+  zoomAt(factor, sx, sy) {
+    const z0 = this.view.zoom, z = clamp(z0 * factor, 0.02, 16);
+    const a = this.toArt(sx, sy);
+    this.view.zoom = z; this.view.panX = sx - a.x * z; this.view.panY = sy - a.y * z;
+    this.updateZoomInd(); this.requestDraw();
+  },
+  zoomTo(z) { this.zoomAt(z / this.view.zoom, this.cw / 2, this.ch / 2); },
+  updateZoomInd() { const el = $('#zoomInd'); if (el) el.textContent = Math.round(this.view.zoom * 100) + ' %'; },
+  toArt(sx, sy) { return { x: (sx - this.view.panX) / this.view.zoom, y: (sy - this.view.panY) / this.view.zoom }; },
+  toScr(ax, ay) { return { x: ax * this.view.zoom + this.view.panX, y: ay * this.view.zoom + this.view.panY }; },
+  scrRect(r) { const a = this.toScr(r.x, r.y); return { x: a.x, y: a.y, w: r.w * this.view.zoom, h: r.h * this.view.zoom }; },
+  local(e) { const r = this.cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; },
+  requestDraw() { if (!this._raf && UI.view === 'editor') this._raf = requestAnimationFrame(() => this.draw()); },
+
+  /* ---------- Zeichnen ---------- */
+  draw() {
+    this._raf = 0;
+    const { ctx, dpr } = this;
+    const f = this.fmt, ab = this.ab;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#e5e5e5'; ctx.fillRect(0, 0, this.cv.width, this.cv.height);
+    if (!f || !ab) return;
+    const z = this.view.zoom, k = dpr * z;
+    ctx.setTransform(k, 0, 0, k, dpr * this.view.panX, dpr * this.view.panY);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.16)'; ctx.shadowBlur = 14 * dpr; ctx.shadowOffsetY = 2 * dpr;
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, f.width, f.height);
+    ctx.restore();
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, f.width, f.height); ctx.clip();
+    drawArtboard(ctx, ab, k);
+    ctx.restore();
+    // Geisterbild: verdeckter Teil des Bildes im Crop-Modus bzw. beim Verschieben
+    const sel = this.sel;
+    if (sel && isImgLayer(sel) && sel.visible && (this.crop || (this.drag && this.drag.moved && this.drag.layerId === sel.id && this.drag.type !== 'pan'))) {
+      const rec = assetStore.get(sel.assetId);
+      if (rec) {
+        ctx.save();
+        const vx0 = Math.max(0, sel.x), vy0 = Math.max(0, sel.y), vx1 = Math.min(f.width, sel.x + sel.w), vy1 = Math.min(f.height, sel.y + sel.h);
+        ctx.beginPath(); ctx.rect(-1e6, -1e6, 2e6, 2e6);
+        if (vx1 > vx0 && vy1 > vy0) ctx.rect(vx0, vy0, vx1 - vx0, vy1 - vy0);
+        ctx.clip('evenodd');
+        ctx.globalAlpha = this.crop ? 0.4 : 0.25;
+        const c = contentAbs(sel);
+        ctx.drawImage(pickLevel(rec, c.w * k), c.x, c.y, c.w, c.h);
+        ctx.restore();
+      }
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.drawOverlay();
+  },
+  drawOverlay() {
+    const ctx = this.ctx, f = this.fmt, ab = this.ab, sel = this.sel;
+    const tl = this.toScr(0, 0);
+    ctx.font = '600 12px system-ui, "Segoe UI", sans-serif'; ctx.fillStyle = '#555'; ctx.textBaseline = 'bottom';
+    ctx.fillText(`${f.nr} · ${f.name}`, tl.x, tl.y - 6);
+    const nameW = ctx.measureText(`${f.nr} · ${f.name}`).width;
+    ctx.font = '12px system-ui, "Segoe UI", sans-serif'; ctx.fillStyle = '#999';
+    ctx.fillText(`${f.width} × ${f.height}`, tl.x + nameW + 8, tl.y - 6);
+    if (this.hoverId && this.hoverId !== this.selId && !this.drag) {
+      const L = this.layerById(this.hoverId);
+      if (L) this.strokeRect(this.scrRect(rectOf(L)), ACCENT, 1);
+    }
+    if (sel) {
+      if (this.crop && isImgLayer(sel)) this.drawCropUI(sel);
+      else {
+        const r = this.scrRect(rectOf(sel));
+        this.strokeRect(r, sel.locked ? '#999' : ACCENT, 1.5);
+        if (!sel.locked && !(this.drag && this.drag.type === 'grad')) for (const hd of this.handlesFor(r)) this.drawHandle(hd.x, hd.y);
+        this.drawSizeLabel(r, `${fmtVal(sel.w)} × ${fmtVal(sel.h)}`);
+      }
+      if (this.drawGradientUI && sel.type === 'gradient' && !sel.locked) this.drawGradientUI(sel);
+    }
+    if (this.drawGuides) this.drawGuides();
+    if (this.drawMeasure) this.drawMeasure();
+  },
+  strokeRect(r, color, lw, dash) {
+    const ctx = this.ctx; ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = lw; if (dash) ctx.setLineDash(dash);
+    ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, Math.round(r.w), Math.round(r.h)); ctx.restore();
+  },
+  drawHandle(x, y, round) {
+    const ctx = this.ctx, s = HANDLE;
+    ctx.save(); ctx.fillStyle = '#fff'; ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    if (round) ctx.arc(x, y, s / 2 + 0.5, 0, Math.PI * 2); else ctx.rect(Math.round(x - s / 2) + 0.5, Math.round(y - s / 2) + 0.5, s, s);
+    ctx.fill(); ctx.stroke(); ctx.restore();
+  },
+  drawSizeLabel(r, text, below = true) {
+    const ctx = this.ctx;
+    ctx.save(); ctx.font = '600 11px system-ui, "Segoe UI", sans-serif';
+    const tw = ctx.measureText(text).width + 10, th = 18;
+    let x = r.x + r.w / 2 - tw / 2, y = below ? r.y + r.h + 8 : r.y - th - 8;
+    x = clamp(x, 4, this.cw - tw - 4); y = clamp(y, 4, this.ch - th - 4);
+    ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.roundRect(x, y, tw, th, 3); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(text, x + 5, y + th / 2 + 0.5);
+    ctx.restore();
+  },
+  handlesFor(r) {
+    const hs = [{ id: 'nw', x: r.x, y: r.y }, { id: 'ne', x: r.x + r.w, y: r.y }, { id: 'se', x: r.x + r.w, y: r.y + r.h }, { id: 'sw', x: r.x, y: r.y + r.h }];
+    if (r.w > 36) hs.push({ id: 'n', x: r.x + r.w / 2, y: r.y }, { id: 's', x: r.x + r.w / 2, y: r.y + r.h });
+    if (r.h > 36) hs.push({ id: 'e', x: r.x + r.w, y: r.y + r.h / 2 }, { id: 'w', x: r.x, y: r.y + r.h / 2 });
+    return hs;
+  },
+  /** Anfasser oder Kante unter dem Mauszeiger. */
+  handleAt(r, sx, sy, cornersOnly) {
+    const tol = HANDLE / 2 + 3;
+    for (const hd of this.handlesFor(r)) if (hd.id.length === 2 && Math.abs(sx - hd.x) <= tol && Math.abs(sy - hd.y) <= tol) return hd.id;
+    if (cornersOnly) return null;
+    for (const hd of this.handlesFor(r)) if (hd.id.length === 1 && Math.abs(sx - hd.x) <= tol && Math.abs(sy - hd.y) <= tol) return hd.id;
+    const e = 4, inX = sx > r.x + e && sx < r.x + r.w - e, inY = sy > r.y + e && sy < r.y + r.h - e;
+    if (inY && Math.abs(sx - r.x) <= e) return 'w';
+    if (inY && Math.abs(sx - (r.x + r.w)) <= e) return 'e';
+    if (inX && Math.abs(sy - r.y) <= e) return 'n';
+    if (inX && Math.abs(sy - (r.y + r.h)) <= e) return 's';
+    return null;
+  },
+  drawCropUI(L) {
+    const ctx = this.ctx;
+    const fr = this.scrRect(rectOf(L)), cr = this.scrRect(contentAbs(L));
+    this.strokeRect(cr, ACCENT, 1, [4, 3]);
+    for (const hd of this.handlesFor(cr)) if (hd.id.length === 2) this.drawHandle(hd.x, hd.y, true);
+    this.strokeRect(fr, ACCENT, 2);
+    ctx.save(); ctx.strokeStyle = ACCENT; ctx.lineWidth = 3;
+    for (const hd of this.handlesFor(fr)) {
+      const l = 10;
+      ctx.beginPath();
+      if (hd.id.length === 2) {
+        const sx = hd.id.includes('w') ? 1 : -1, sy = hd.id.includes('n') ? 1 : -1;
+        ctx.moveTo(hd.x + sx * l, hd.y); ctx.lineTo(hd.x, hd.y); ctx.lineTo(hd.x, hd.y + sy * l);
+      } else if (hd.id === 'n' || hd.id === 's') { ctx.moveTo(hd.x - l, hd.y); ctx.lineTo(hd.x + l, hd.y); }
+      else { ctx.moveTo(hd.x, hd.y - l); ctx.lineTo(hd.x, hd.y + l); }
+      ctx.stroke();
+    }
+    ctx.restore();
+    const sc = L.content.w / Math.max(1, assetStore.get(L.assetId)?.w || L.content.w);
+    this.drawSizeLabel(fr, `Ausschnitt ${fmtVal(L.w)} × ${fmtVal(L.h)} · Bild ${Math.round(sc * 100)} %`);
+  },
+  cropHit(L, sx, sy) {
+    const cr = this.scrRect(contentAbs(L)), fr = this.scrRect(rectOf(L));
+    const ch = this.handleAt(cr, sx, sy, true);
+    if (ch) return { type: 'cropContent', handle: ch };
+    const fh = this.handleAt(fr, sx, sy);
+    if (fh) return { type: 'cropFrame', handle: fh };
+    const inside = (r) => sx >= r.x && sx <= r.x + r.w && sy >= r.y && sy <= r.y + r.h;
+    if (inside(fr) || inside(cr)) return { type: 'cropMove' };
+    return null;
+  },
+  updateHint() {
+    const el = $('#canvasHint'); if (!el) return;
+    let html = '';
+    if (this.pipette) html = 'Pipette: Farbe im Bild anklicken · <kbd>Esc</kbd> bricht ab';
+    else if (this.crop) html = 'Zuschneiden: Bild im Rahmen ziehen · runde Ecken skalieren das Bild · Rahmenkanten ändern den Ausschnitt · <kbd>Enter</kbd> fertig';
+    else if (!this.selId) html = 'Klicken: Ebene wählen · Doppelklick: zuschneiden · <kbd>Leertaste</kbd> + Ziehen: Ansicht verschieben · <kbd>Strg</kbd> + Mausrad: Zoom' + (this.drawMeasure ? ' · <kbd>Alt</kbd>: Abstände' : '');
+    el.innerHTML = html; el.hidden = !html;
+  },
+  updateCursor(sx, sy) {
+    const cv = this.cv;
+    if (this.drag && this.drag.type === 'pan') { cv.style.cursor = 'grabbing'; return; }
+    if (this.keys.space) { cv.style.cursor = 'grab'; return; }
+    if (this.pipette) { cv.style.cursor = 'crosshair'; return; }
+    if (this.drag) return;
+    if (sx == null) { sx = this.mouse.x; sy = this.mouse.y; }
+    const sel = this.sel;
+    let cur = 'default';
+    if (sel && this.crop) {
+      const hit = this.cropHit(sel, sx, sy);
+      if (hit) cur = hit.handle ? CURSORS[hit.handle] : 'move';
+    } else if (sel && !sel.locked) {
+      if (this.gradHandleAt && sel.type === 'gradient' && this.gradHandleAt(sel, sx, sy)) cur = 'pointer';
+      else { const hd = this.handleAt(this.scrRect(rectOf(sel)), sx, sy); if (hd) cur = CURSORS[hd]; }
+    }
+    cv.style.cursor = cur;
+  },
+
+  /* ---------- Treffer ---------- */
+  inArtboard(p) { const f = this.fmt; return p.x >= 0 && p.y >= 0 && p.x <= f.width && p.y <= f.height; },
+  hitLayer(p, opts = {}) {
+    const ab = this.ab; if (!ab || !this.inArtboard(p)) return null;
+    for (let i = ab.layers.length - 1; i >= 0; i--) {
+      const L = ab.layers[i];
+      if (!L.visible || (L.locked && !opts.includeLocked) || L.id === opts.exclude) continue;
+      if (p.x < L.x || p.y < L.y || p.x > L.x + L.w || p.y > L.y + L.h) continue;
+      if (L.type === 'gradient' && gradientAlphaAt(L, p) < 0.06) continue;
+      return L;
+    }
+    return null;
+  },
+  inLayer(L, p) { return L && p.x >= L.x && p.y >= L.y && p.x <= L.x + L.w && p.y <= L.y + L.h && this.inArtboard(p); },
+
+  /* ---------- Maus ---------- */
+  onDown(e) {
+    this.wrap.focus({ preventScroll: true });
+    const { x: sx, y: sy } = this.local(e);
+    this.mouse = { x: sx, y: sy, inside: true };
+    if (e.button === 1 || (e.button === 0 && this.keys.space)) {
+      e.preventDefault();
+      this.drag = { type: 'pan', startX: sx, startY: sy, panX: this.view.panX, panY: this.view.panY, moved: false };
+      this.cv.setPointerCapture(e.pointerId); this.updateCursor();
+      return;
+    }
+    if (e.button !== 0) return;
+    if (this.pipette) { this.pickColorAt(sx, sy); return; }
+    const p = this.toArt(sx, sy);
+    const sel = this.sel;
+    if (sel && this.crop) {
+      const hit = this.cropHit(sel, sx, sy);
+      if (hit) { this.startDrag(e, hit, sx, sy); return; }
+      this.exitCrop();
+    }
+    if (sel && !sel.locked) {
+      if (this.gradHandleAt && sel.type === 'gradient') {
+        const gh = this.gradHandleAt(sel, sx, sy);
+        if (gh) { this.startDrag(e, { type: 'grad', which: gh }, sx, sy); return; }
+      }
+      const hd = this.handleAt(this.scrRect(rectOf(sel)), sx, sy);
+      if (hd) { this.startDrag(e, { type: 'resize', handle: hd }, sx, sy); return; }
+      // Wie in Figma: Innerhalb der aktuellen Auswahl ziehen verschiebt die Auswahl,
+      // auch wenn eine andere Ebene darüberliegt. Ein Klick ohne Ziehen wählt die oberste.
+      if (this.inLayer(sel, p)) { this.startDrag(e, { type: 'move', clickSelect: true }, sx, sy); return; }
+    }
+    const hit = this.hitLayer(p);
+    if (hit) {
+      if (hit.id !== this.selId) this.select(hit.id);
+      if (!hit.locked) this.startDrag(e, { type: 'move' }, sx, sy);
+    } else this.select(null);
+    this.requestDraw();
+  },
+  startDrag(e, d, sx, sy) {
+    const sel = this.sel;
+    this.drag = Object.assign(d, { startX: sx, startY: sy, moved: false, layerId: sel ? sel.id : null, start: sel ? clone(sel) : null });
+    this.cv.setPointerCapture(e.pointerId);
+    History.begin();
+  },
+  onMove(e) {
+    const { x: sx, y: sy } = this.local(e);
+    this.mouse = { x: sx, y: sy, inside: true };
+    this.keys.shift = e.shiftKey; this.keys.alt = e.altKey; this.keys.mod = e.ctrlKey || e.metaKey;
+    if (this.drag) { this.updateDrag(sx, sy, e); return; }
+    const p = this.toArt(sx, sy);
+    const hv = this.pipette ? null : this.hitLayer(p, { includeLocked: true });
+    const hid = hv ? hv.id : null;
+    if (hid !== this.hoverId) { this.hoverId = hid; this.requestDraw(); }
+    if (this.updateMeasure) this.updateMeasure();
+    this.updateCursor(sx, sy);
+  },
+  updateDrag(sx, sy, e) {
+    const d = this.drag;
+    const dxS = sx - d.startX, dyS = sy - d.startY;
+    if (!d.moved && Math.hypot(dxS, dyS) < 3) return;
+    d.moved = true;
+    if (d.type === 'pan') { this.view.panX = d.panX + dxS; this.view.panY = d.panY + dyS; this.requestDraw(); return; }
+    const L = this.layerById(d.layerId);
+    if (!L) return;
+    let dx = dxS / this.view.zoom, dy = dyS / this.view.zoom;
+    const snap = !(e.ctrlKey || e.metaKey) && settings.editor.snap;
+    this.guides = [];
+    const st = d.start;
+    switch (d.type) {
+      case 'move': {
+        if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+        let r = { x: st.x + dx, y: st.y + dy, w: st.w, h: st.h };
+        if (snap && this.snapMove) r = this.snapMove(r, L, e.shiftKey ? (dy === 0 ? 'x' : 'y') : null);
+        moveLayer(L, st, r.x - st.x, r.y - st.y);
+        break;
+      }
+      case 'resize': {
+        const prop = !!L.lockAspect !== e.shiftKey;
+        let r = computeResize(d.handle, st, dx, dy, prop, e.altKey);
+        if (snap && this.snapResize) r = this.snapResize(r, L, d.handle, st, prop, e.altKey);
+        applyRect(L, st, r, prop);
+        if (L.type === 'text') fitTextHeight(L);
+        break;
+      }
+      case 'cropMove': {
+        let c = { x: st.x + st.content.x + dx, y: st.y + st.content.y + dy, w: st.content.w, h: st.content.h };
+        if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) c.y = st.y + st.content.y; else c.x = st.x + st.content.x; }
+        if (snap) c = this.snapContent(c, rectOf(L));
+        L.content = { x: c.x - L.x, y: c.y - L.y, w: c.w, h: c.h };
+        break;
+      }
+      case 'cropContent': {
+        const c0 = { x: st.x + st.content.x, y: st.y + st.content.y, w: st.content.w, h: st.content.h };
+        const c = computeResize(d.handle, c0, dx, dy, true, e.altKey, 4);
+        L.content = { x: c.x - L.x, y: c.y - L.y, w: c.w, h: c.h };
+        break;
+      }
+      case 'cropFrame': {
+        const r = computeResize(d.handle, rectOf(st), dx, dy, e.shiftKey, e.altKey);
+        const ca = { x: st.x + st.content.x, y: st.y + st.content.y };
+        Object.assign(L, r);
+        L.content = { x: ca.x - r.x, y: ca.y - r.y, w: st.content.w, h: st.content.h };
+        break;
+      }
+      case 'grad': if (this.dragGradient) this.dragGradient(L, d, sx, sy, e, snap); break;
+    }
+    L.auto = false;
+    this.requestDraw();
+    refreshPropValues();
+  },
+  /** Einrasten des Inhalts an den Rahmenkanten (Crop-Modus). */
+  snapContent(c, fr) {
+    const t = (settings.editor.snapPx || 6) / this.view.zoom;
+    const sx = [[c.x, fr.x], [c.x + c.w, fr.x + fr.w], [c.x + c.w / 2, fr.x + fr.w / 2]];
+    const sy = [[c.y, fr.y], [c.y + c.h, fr.y + fr.h], [c.y + c.h / 2, fr.y + fr.h / 2]];
+    let bx = null, by = null;
+    for (const [a, b] of sx) if (Math.abs(a - b) < t && (bx == null || Math.abs(a - b) < Math.abs(bx))) bx = b - a;
+    for (const [a, b] of sy) if (Math.abs(a - b) < t && (by == null || Math.abs(a - b) < Math.abs(by))) by = b - a;
+    return { x: c.x + (bx || 0), y: c.y + (by || 0), w: c.w, h: c.h };
+  },
+  onUp(e) {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = null;
+    try { this.cv.releasePointerCapture(e.pointerId); } catch (_) { /* egal */ }
+    if (d.type === 'pan') { this.updateCursor(); return; }
+    const L = this.layerById(d.layerId);
+    if (!d.moved && d.clickSelect) {
+      const hit = this.hitLayer(this.toArt(this.mouse.x, this.mouse.y));
+      if (hit && hit.id !== this.selId) this.select(hit.id);
+    }
+    if (d.moved && L) this.afterEdit(L);
+    this.guides = [];
+    if (History.commit()) UI.refresh('left', 'right');
+    this.requestDraw();
+    this.updateCursor();
+  },
+  onDbl(e) {
+    const { x: sx, y: sy } = this.local(e);
+    const p = this.toArt(sx, sy);
+    let L = this.sel && this.inLayer(this.sel, p) && isImgLayer(this.sel) ? this.sel : this.hitLayer(p);
+    if (!L) return;
+    if (L.id !== this.selId) this.select(L.id);
+    if (isImgLayer(L) && !L.locked) this.enterCrop();
+    else if (L.type === 'text') setTimeout(() => { const ta = $('#propText'); if (ta) { ta.focus(); ta.select(); } }, 30);
+  },
+  onWheel(e) {
+    e.preventDefault();
+    const { x: sx, y: sy } = this.local(e);
+    let dx = e.deltaX, dy = e.deltaY;
+    if (e.deltaMode === 1) { dx *= 16; dy *= 16; }
+    if (e.ctrlKey || e.metaKey) {
+      const k = Math.abs(dy) < 40 ? 0.012 : 0.0025;
+      this.zoomAt(Math.exp(-clamp(dy, -150, 150) * k), sx, sy);
+    } else {
+      if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+      this.view.panX -= dx; this.view.panY -= dy; this.requestDraw();
+    }
+  },
+
+  /* ---------- Aktionen ---------- */
+  enterCrop() {
+    const L = this.sel; if (!isImgLayer(L) || L.locked) return;
+    this.crop = true; this.requestDraw(); this.updateHint(); UI.refresh('right');
+  },
+  exitCrop() { if (!this.crop) return; this.crop = false; this.requestDraw(); this.updateHint(); UI.refresh('right'); },
+  /** Nach jeder manuellen Änderung: Automatik-Flag aus, Verlauf ggf. nachführen, Logo übertragen. */
+  afterEdit(L) {
+    const set = this.set, ab = this.ab, f = this.fmt;
+    if (!ab) return;
+    if (L) L.auto = false;
+    const g = ab.layers.find((l) => l.role === 'logoGradient');
+    if (g && g.auto && g !== L) placeGradient(g, f, ab);
+    if (typeof syncLogoFrom === 'function' && L && (L.role === 'logo' || L.role === 'logoGradient')) syncLogoFrom(set, f, ab);
+  },
+  change(fn) { History.change(() => { const L = fn(); if (L) this.afterEdit(L); }); this.requestDraw(); },
+  nudge(dx, dy) {
+    const L = this.sel; if (!L || L.locked) return;
+    History.begin();
+    if (this.crop && isImgLayer(L)) L.content = Object.assign({}, L.content, { x: L.content.x + dx, y: L.content.y + dy });
+    else moveLayer(L, clone(L), dx, dy);
+    L.auto = false;
+    this.requestDraw(); refreshPropValues();
+    clearTimeout(this._nudgeT);
+    this._nudgeT = setTimeout(() => { this.afterEdit(this.layerById(L.id)); if (History.commit()) UI.refresh('left', 'right'); }, 500);
+  },
+  deleteSel() {
+    const L = this.sel; if (!L) return;
+    const ab = this.ab;
+    History.change(() => {
+      ab.layers = ab.layers.filter((l) => l.id !== L.id);
+      if (L.role === 'main') ab.mainRemoved = true;
+      if (L.role === 'logo') ab.logoRemoved = true;
+    });
+    this.selId = null; this.crop = false;
+    toast(`„${L.name || 'Ebene'}“ gelöscht – Strg+Z macht es rückgängig.`);
+  },
+  duplicate() {
+    const L = this.sel; if (!L) return;
+    const ab = this.ab, f = this.fmt;
+    const c = cloneLayer(L);
+    c.role = null; c.auto = false; c.name = (L.name || 'Ebene') + ' Kopie';
+    const off = Math.round(f.width * 0.02);
+    moveLayer(c, clone(c), off, off);
+    History.change(() => { const i = ab.layers.findIndex((l) => l.id === L.id); ab.layers.splice(i + 1, 0, c); });
+    this.select(c.id);
+  },
+  reorder(id, toIndex) {
+    const ab = this.ab; const i = ab.layers.findIndex((l) => l.id === id);
+    if (i < 0) return;
+    toIndex = clamp(toIndex, 0, ab.layers.length - 1);
+    if (i === toIndex) return;
+    History.change(() => { const [L] = ab.layers.splice(i, 1); ab.layers.splice(toIndex, 0, L); });
+  },
+  dropAsset(id, p) {
+    const meta = project.assets[id], set = this.set, f = this.fmt, ab = this.ab;
+    if (!meta || !ab) return;
+    if (meta.role === 'logo') {
+      if (ab.layers.some((l) => l.assetId === id)) { toast('Das Logo ist in diesem Format bereits vorhanden.'); return; }
+      addLayer('logo', { assetId: id, at: p });
+      return;
+    }
+    const target = this.hitLayer(p);
+    if (target && target.type === 'image' && target.role !== 'main') { replaceAssetOf(target, id); return; }
+    if (ab.layers.some((l) => l.role === 'main')) assignImage(set, f, id);
+    else addLayer('image', { assetId: id, at: p });
+  },
+  onKeyDown(e) {
+    if (isTyping(e)) return;
+    const k = e.key, mod = e.ctrlKey || e.metaKey;
+    if (k === ' ') { e.preventDefault(); if (!this.keys.space) { this.keys.space = true; this.updateCursor(); } return; }
+    if (k === 'Alt') { e.preventDefault(); this.keys.alt = true; if (this.updateMeasure) this.updateMeasure(); this.requestDraw(); return; }
+    if (k === 'Control' || k === 'Meta') { this.keys.mod = true; return; }
+    if (k === 'Shift') { this.keys.shift = true; return; }
+    if (mod && k === '0') { e.preventDefault(); this.fit(); return; }
+    if (mod && k === '1') { e.preventDefault(); this.zoomTo(1); return; }
+    if (mod && (k === '+' || k === '=')) { e.preventDefault(); this.zoomAt(1.25, this.cw / 2, this.ch / 2); return; }
+    if (mod && k === '-') { e.preventDefault(); this.zoomAt(0.8, this.cw / 2, this.ch / 2); return; }
+    if (mod && k.toLowerCase() === 'd') { e.preventDefault(); this.duplicate(); return; }
+    if (mod && (k === ']' || k === '[')) {
+      e.preventDefault(); const L = this.sel; if (!L) return;
+      const i = this.ab.layers.indexOf(L); this.reorder(L.id, i + (k === ']' ? 1 : -1)); return;
+    }
+    if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); this.deleteSel(); return; }
+    if (k === 'Escape') {
+      e.preventDefault();
+      if (this.pipette) { this.cancelPipette(); return; }
+      if (this.crop) { this.exitCrop(); return; }
+      if (this.selId) { this.select(null); return; }
+      UI.show('overview'); return;
+    }
+    if (k === 'Enter') { e.preventDefault(); if (this.crop) this.exitCrop(); else if (isImgLayer(this.sel)) this.enterCrop(); return; }
+    if (k === 'Tab') {
+      e.preventDefault();
+      const ls = this.ab.layers.filter((l) => l.visible); if (!ls.length) return;
+      const i = ls.findIndex((l) => l.id === this.selId);
+      const n = ls[(i + (e.shiftKey ? -1 : 1) + ls.length) % ls.length];
+      this.select(n.id); return;
+    }
+    if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); this.gotoFormat(k === 'PageDown' ? 1 : -1); return; }
+    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (arrows[k] && this.sel) { e.preventDefault(); const s = e.shiftKey ? 10 : 1; this.nudge(arrows[k][0] * s, arrows[k][1] * s); }
+  },
+  onKeyUp(e) {
+    if (e.key === ' ') { this.keys.space = false; this.updateCursor(); }
+    if (e.key === 'Alt') { e.preventDefault(); this.keys.alt = false; this.measure = null; this.requestDraw(); }
+    if (e.key === 'Control' || e.key === 'Meta') this.keys.mod = false;
+    if (e.key === 'Shift') this.keys.shift = false;
+  },
+  pickColorAt() { /* Pipette – Etappe c */ },
+  cancelPipette() { this.pipette = null; this.updateCursor(); this.updateHint(); },
+};
+
+/* ---------- Ebenen hinzufügen / Bild austauschen ---------- */
+function addLayer(type, opts = {}) {
+  const f = Editor.fmt, ab = Editor.ab;
+  if (!ab) return;
+  const W = f.width, H = f.height;
+  let L;
+  if (type === 'image') {
+    const rec = assetStore.get(opts.assetId); if (!rec) return;
+    const w = W * 0.4, hh = (w * rec.h) / rec.w;
+    L = layerDefaults('image', { name: baseName(rec.name), assetId: rec.id, x: (W - w) / 2, y: (H - hh) / 2, w, h: hh, content: { x: 0, y: 0, w, h: hh } });
+  } else if (type === 'logo') {
+    const rec = assetStore.get(opts.assetId); if (!rec) return;
+    const li = getLogoInfo(rec);
+    const r = computeLogoRect(f, (li.trim.w * rec.w) / (li.trim.h * rec.h));
+    L = layerDefaults('logo', { name: 'Logo', assetId: rec.id, x: (W - r.w) / 2, y: (H - r.h) / 2, w: r.w, h: r.h, lockAspect: true });
+    setLogoContent(L, li);
+  } else if (type === 'gradient') {
+    L = newGradientLayer(f, null);
+    L.p1 = { x: W / 2, y: H }; L.p2 = { x: W / 2, y: H * 0.35 };
+    L.rx = W * 0.3; L.ry = H * 0.3;
+  } else if (type === 'fill') {
+    L = layerDefaults('fill', { name: 'Farbfläche', color: '#000000', x: W * 0.35, y: H * 0.35, w: W * 0.3, h: H * 0.3 });
+  } else if (type === 'text') {
+    L = layerDefaults('text', { name: 'Text', text: 'Text', font: 'Arial, Helvetica, sans-serif', size: Math.round(H * 0.08), weight: 700, color: '#ffffff', align: 'left', lineHeight: 1.2, x: W * 0.08, y: H * 0.42, w: W * 0.5, h: H * 0.1 });
+    fitTextHeight(L);
+  }
+  if (!L) return;
+  if (opts.at && type !== 'gradient') { L.x = opts.at.x - L.w / 2; L.y = opts.at.y - L.h / 2; }
+  History.change(() => {
+    const sel = Editor.sel;
+    const i = sel ? ab.layers.indexOf(sel) + 1 : ab.layers.length;
+    ab.layers.splice(i, 0, L);
+  });
+  Editor.select(L.id);
+}
+function replaceAssetOf(L, id) {
+  const set = Editor.set, f = Editor.fmt, ab = Editor.ab;
+  History.change(() => {
+    if (L.role === 'main') { set.assign[f.id] = id; }
+    replaceLayerAsset(L, id);
+    if (L.role === 'main' && L.auto) autoLayout(set, ab, f);
+    Editor.afterEdit(L.role === 'main' && L.auto ? null : L);
+  });
+  toast('Bild ausgetauscht – Position, Größe und Ausschnitt bleiben erhalten.');
+}
+function pickReplaceFile(cb) {
+  const inp = $('#fileReplace');
+  inp.onchange = async () => {
+    const file = inp.files[0]; inp.value = '';
+    if (!file) return;
+    busy(true, 'Bild wird geladen …');
+    try {
+      const rec = await decodeAsset(file, { name: file.name, role: isSvgFile(file) ? 'logo' : 'image' });
+      await detectFaces(rec);
+      assetStore.set(rec.id, rec);
+      History.change(() => {
+        project.assets[rec.id] = { id: rec.id, role: rec.role, name: rec.name, mime: rec.mime, w: rec.w, h: rec.h, focus: null };
+        if (rec.role === 'image') {
+          // Im Modus „Set pro Bild“ soll ein Austauschbild kein neues Set erzeugen.
+          if (project.mode === 'perImage') project.extraImages = (project.extraImages || []).concat(rec.id);
+          else project.imageOrder.push(rec.id);
+        }
+      });
+      cb(rec.id);
+    } catch (e) { toast(e.message, 'err'); } finally { busy(false); }
+  };
+  inp.click();
+}
+
+/* ---------- Editor: Leiste oben ---------- */
+function renderEditorBar() {
+  const bar = $('#editorBar'); bar.innerHTML = '';
+  const set = Editor.set, f = Editor.fmt;
+  if (!set || !f) return;
+  const fm = activeFormats(); const idx = fm.findIndex((x) => x.id === f.id);
+  let setEl;
+  if (project.sets.length > 1) {
+    setEl = h('select', { class: 'inp', style: { height: '28px', fontWeight: 600 }, title: 'Set wechseln', onChange: (e) => Editor.open(e.target.value, f.id) }, project.sets.map((s) => h('option', { value: s.id }, s.name)));
+    setEl.value = set.id;
+  } else setEl = h('span', { class: 'muted' }, set.name);
+  const warns = artboardWarnings(set, f);
+  bar.append(
+    h('button', { class: 'btn sm ghost', title: 'Zur Übersicht', onClick: () => UI.show('overview') }, icon('grid'), 'Übersicht'),
+    h('div', { class: 'tb-sep' }),
+    setEl,
+    h('span', { class: 'muted' }, '/'),
+    h('button', { class: 'ib', title: 'Vorheriges Format (Bild ↑)', disabled: idx <= 0, onClick: () => Editor.gotoFormat(-1) }, icon('left')),
+    h('span', { class: 'crumb' }, `${f.nr} · ${f.name}`, h('span', { class: 'muted' }, `${f.width} × ${f.height}`)),
+    h('button', { class: 'ib', title: 'Nächstes Format (Bild ↓)', disabled: idx >= fm.length - 1, onClick: () => Editor.gotoFormat(1) }, icon('right')),
+    ...warns.map((w) => h('span', { class: 'badge warn', title: w.text }, icon('warn'), w.kind === 'upscale' ? `${Math.round(w.factor * 100)} % hochskaliert` : w.kind === 'gap' ? 'Lücke im Bild' : w.kind === 'nologo' ? 'Logo fehlt' : 'leer')),
+    h('div', { class: 'spacer' }),
+    h('button', { class: 'ib', title: 'Verkleinern (Strg + −)', onClick: () => Editor.zoomAt(0.8, Editor.cw / 2, Editor.ch / 2) }, icon('minus')),
+    h('span', { class: 'zoom-ind small', id: 'zoomInd', title: '100 % = 1 Bildschirmpixel je Exportpixel' }, Math.round(Editor.view.zoom * 100) + ' %'),
+    h('button', { class: 'ib', title: 'Vergrößern (Strg + +)', onClick: () => Editor.zoomAt(1.25, Editor.cw / 2, Editor.ch / 2) }, icon('plus')),
+    h('button', { class: 'btn sm ghost', title: 'Einpassen (Strg + 0)', onClick: () => Editor.fit() }, icon('fit'), 'Einpassen'),
+  );
+}
+
+/* ---------- Editor: linke Leiste (Formate, Ebenen) ---------- */
+const miniCache = new Map();
+function miniThumb(set, f) {
+  const ab = set.artboards[f.id];
+  const w = 40, hh = Math.max(12, Math.round((40 * f.height) / f.width));
+  const key = set.id + '|' + f.id, sig = JSON.stringify(ab);
+  let c = miniCache.get(key);
+  if (!c || c.sig !== sig) { const cv = c ? c.canvas : h('canvas', { class: 'fi-thumb' }); renderThumb(cv, ab, f, w, hh); c = { sig, canvas: cv }; miniCache.set(key, c); }
+  return c.canvas;
+}
+const LAYER_ICONS = { image: 'image', logo: 'logo', gradient: 'gradient', fill: 'fill', text: 'text' };
+function renderEditorLeft(root) {
+  const set = Editor.set, ab = Editor.ab;
+  if (!set || !ab) return;
+  const fl = h('div', { class: 'fmt-list' }, activeFormats().map((f) => {
+    const w = artboardWarnings(set, f);
+    return h('div', { class: 'fmt-item' + (f.id === UI.formatId ? ' on' : ''), title: `${f.width} × ${f.height}`, onClick: () => Editor.open(set.id, f.id) },
+      miniThumb(set, f), h('span', { class: 'fi-name' }, `${f.nr} ${f.name}`), w.length ? h('span', { class: 'l-warn', title: w.map((x) => x.text).join('\n') }, icon('warn')) : null);
+  }));
+  root.append(h('div', { class: 'panel-sec scroll', style: { maxHeight: '34%' } }, h('div', { class: 'sec-head' }, h('h3', null, 'Formate'), h('span', { class: 'muted small' }, set.name)), fl));
+  const addBtn = h('button', { class: 'ib', title: 'Ebene hinzufügen', onClick: (e) => openAddLayerMenu(e.currentTarget) }, icon('plus'));
+  const list = h('div', { class: 'layers' });
+  const layers = ab.layers.slice().reverse();
+  let dragId = null;
+  for (const L of layers) {
+    const up = layerUpscale(L);
+    const warn = up > 1 + settings.upscaleTolerance / 100;
+    const nameEl = h('span', { class: 'l-name', title: 'Doppelklick zum Umbenennen' }, L.name || 'Ebene');
+    const row = h('div', { class: 'layer' + (L.id === Editor.selId ? ' sel' : '') + (L.visible ? '' : ' hidden-l'), draggable: 'true', dataset: { id: L.id } },
+      h('span', { class: 'l-ic' }, icon(LAYER_ICONS[L.type] || 'layers')),
+      nameEl,
+      L.auto ? h('span', { class: 'badge', title: 'Wird von der Automatik gesetzt, bis du die Ebene änderst', style: { height: '18px', fontSize: '10px' } }, 'Auto') : null,
+      warn ? h('span', { class: 'l-warn', title: `Hochskaliert auf ${Math.round(up * 100)} %` }, icon('warn')) : null,
+      h('button', { class: 'ib' + (L.locked ? ' keep' : ''), title: L.locked ? 'Entsperren' : 'Sperren', onClick: (e) => { e.stopPropagation(); Editor.change(() => { L.locked = !L.locked; return null; }); } }, icon(L.locked ? 'lock' : 'unlock')),
+      h('button', { class: 'ib' + (L.visible ? '' : ' keep'), title: L.visible ? 'Ausblenden' : 'Einblenden', onClick: (e) => { e.stopPropagation(); Editor.change(() => { L.visible = !L.visible; if (L.role === 'logoGradient') L.auto = false; return L; }); } }, icon(L.visible ? 'eye' : 'eyeOff')));
+    row.addEventListener('click', () => Editor.select(L.id));
+    nameEl.addEventListener('dblclick', (e) => {
+      e.stopPropagation(); row.draggable = false;
+      const inp = h('input', { value: L.name || '' });
+      nameEl.innerHTML = ''; nameEl.append(inp); inp.focus(); inp.select();
+      const done = (save) => { if (save && inp.value.trim() && inp.value.trim() !== L.name) History.change(() => { L.name = inp.value.trim(); }); else UI.refresh('left'); };
+      inp.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') inp.blur(); if (ev.key === 'Escape') { inp.value = L.name; inp.blur(); } });
+      inp.addEventListener('blur', () => done(true));
+    });
+    row.addEventListener('dragstart', (e) => { dragId = L.id; row.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-bsg-layer', L.id); });
+    row.addEventListener('dragend', () => { dragId = null; row.classList.remove('dragging'); $$('.layer', list).forEach((r) => r.classList.remove('drop-before', 'drop-after')); });
+    row.addEventListener('dragover', (e) => {
+      if (!dragId) return; e.preventDefault();
+      const r = row.getBoundingClientRect(); const after = e.clientY > r.top + r.height / 2;
+      $$('.layer', list).forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+      row.classList.add(after ? 'drop-after' : 'drop-before');
+    });
+    row.addEventListener('drop', (e) => {
+      if (!dragId) return; e.preventDefault();
+      const r = row.getBoundingClientRect(); const after = e.clientY > r.top + r.height / 2;
+      // Liste ist umgekehrt (oben = vorne). Zielindex im Array berechnen.
+      const arr = ab.layers.map((l) => l.id).filter((id) => id !== dragId);
+      const ti = arr.indexOf(L.id);
+      const insertAt = after ? ti : ti + 1;
+      const from = ab.layers.findIndex((l) => l.id === dragId);
+      History.change(() => { const [M] = ab.layers.splice(from, 1); ab.layers.splice(insertAt, 0, M); });
+    });
+    list.append(row);
+  }
+  root.append(h('div', { class: 'panel-sec scroll grow' },
+    h('div', { class: 'sec-head' }, h('h3', null, 'Ebenen'), addBtn),
+    layers.length ? list : h('p', { class: 'muted small' }, 'Keine Ebenen. Über + hinzufügen.'),
+    h('div', { class: 'muted small', style: { marginTop: '8px' } }, 'Ziehen ändert die Reihenfolge. Oben liegt vorne.')));
+  const imgs = imageIds();
+  const mini = h('div', { class: 'assets', style: { gridTemplateColumns: 'repeat(4,1fr)' } }, imgs.map((id, i) => assetThumb(id, i)));
+  root.append(h('div', { class: 'panel-sec' }, h('div', { class: 'sec-head' }, h('h3', null, 'Bilder'), h('span', { class: 'muted small' }, 'auf die Fläche ziehen')), mini));
+}
+function openAddLayerMenu(anchor) {
+  const items = [];
+  for (const id of imageIds()) items.push({ label: `Bild: ${assetName(id)}`, icon: 'image', action: () => addLayer('image', { assetId: id }) });
+  items.push({ label: 'Bild aus Datei …', icon: 'upload', action: () => pickReplaceFile((id) => addLayer(project.assets[id].role === 'logo' ? 'logo' : 'image', { assetId: id })) });
+  items.push('-');
+  if (project.logoId) items.push({ label: 'Logo', icon: 'logo', action: () => addLayer('logo', { assetId: project.logoId }) });
+  items.push({ label: 'Verlauf', icon: 'gradient', action: () => addLayer('gradient') });
+  items.push({ label: 'Farbfläche', icon: 'fill', action: () => addLayer('fill') });
+  items.push({ label: 'Text', icon: 'text', action: () => addLayer('text') });
+  openMenu(anchor, items);
+}
+
+/* ---------- Editor: Eigenschaften ---------- */
+/** Zahlenfeld wie in Figma: Tippen + Enter, Pfeiltasten (Shift = 10), Label ziehen zum Ändern. */
+function numField(label, get, set, opts = {}) {
+  const fmt = (v) => (opts.pct ? String(Math.round(v)) : fmtVal(v));
+  const inp = h('input', { value: fmt(get()), inputmode: 'decimal', spellcheck: 'false', dataset: { key: opts.key || '' } });
+  inp._get = () => fmt(get());
+  const lab = h('span', { title: opts.title || 'Ziehen zum Ändern' }, label);
+  const wrap = h('label', { class: 'num' }, lab, inp, opts.unit ? h('em', null, opts.unit) : null);
+  const lim = (v) => clamp(v, opts.min ?? -1e7, opts.max ?? 1e7);
+  const parse = (s) => { const v = parseFloat(String(s).replace(/\s/g, '').replace(',', '.')); return Number.isFinite(v) ? v : null; };
+  const commit = (v) => { Editor.change(() => { set(lim(v)); return opts.layer || null; }); };
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') inp.blur();
+    else if (e.key === 'Escape') { inp.value = fmt(get()); inp.blur(); }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const v = lim((parse(inp.value) ?? get()) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1) * (opts.step || 1));
+      inp.value = fmt(v); commit(v);
+    }
+  });
+  inp.addEventListener('focus', () => setTimeout(() => inp.select(), 0));
+  inp.addEventListener('change', () => { const v = parse(inp.value); if (v == null) { inp.value = fmt(get()); return; } commit(v); });
+  lab.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const x0 = e.clientX, v0 = get();
+    lab.setPointerCapture(e.pointerId);
+    History.begin();
+    const move = (ev) => {
+      const v = lim(v0 + Math.round((ev.clientX - x0) * (ev.shiftKey ? 10 : 1)) * (opts.step || 1));
+      set(v); inp.value = fmt(v); Editor.requestDraw();
+    };
+    const up = () => {
+      lab.removeEventListener('pointermove', move); lab.removeEventListener('pointerup', up);
+      Editor.afterEdit(opts.layer || null);
+      if (History.commit()) UI.refresh('left', 'right');
+    };
+    lab.addEventListener('pointermove', move); lab.addEventListener('pointerup', up);
+  });
+  return wrap;
+}
+/** Aktualisiert Zahlenfelder während des Ziehens auf der Arbeitsfläche, ohne das Panel neu zu bauen. */
+function refreshPropValues() {
+  for (const inp of $$('#right .num input')) if (document.activeElement !== inp && inp._get) inp.value = inp._get();
+}
+function sec(title, ...kids) { return h('div', { class: 'panel-sec' }, title ? h('div', { class: 'sec-head' }, h('h3', null, title)) : null, kids); }
+function colorField(get, set, layer) {
+  const inp = h('input', { type: 'color', value: get() });
+  let begun = false;
+  inp.addEventListener('input', () => { if (!begun) { History.begin(); begun = true; } set(inp.value); Editor.requestDraw(); });
+  inp.addEventListener('change', () => { if (!begun) History.begin(); set(inp.value); begun = false; Editor.afterEdit(layer); if (History.commit()) UI.refresh('left', 'right'); });
+  return inp;
+}
+function renderProps(root) {
+  const L = Editor.sel;
+  const box = h('div', { class: 'props' });
+  root.append(box);
+  if (!L) { artboardProps(box); return; }
+  const f = Editor.fmt;
+  const typeName = { image: 'Bild', logo: 'Logo', gradient: 'Verlauf', fill: 'Farbfläche', text: 'Text' }[L.type];
+  box.append(h('div', { class: 'panel-sec' },
+    h('div', { class: 'sec-head' }, icon(LAYER_ICONS[L.type]), h('h3', null, L.name || typeName), h('span', { class: 'muted small' }, typeName)),
+    L.auto ? h('div', { class: 'note info', style: { marginBottom: '8px' } }, icon('magic'), h('span', null, 'Von der Automatik gesetzt. Sobald du etwas änderst, bleibt deine Einstellung erhalten.')) : null,
+    L.locked ? h('div', { class: 'note' }, icon('lock'), h('span', null, 'Gesperrt – in der Ebenenliste entsperren.')) : null));
+  // Position & Größe
+  const geo = h('div', { class: 'panel-sec' }, h('div', { class: 'sec-head' }, h('h3', null, 'Position & Größe'),
+    h('button', { class: 'ib' + (L.lockAspect ? ' on' : ''), title: L.lockAspect ? 'Seitenverhältnis gesperrt (Shift kehrt um)' : 'Seitenverhältnis frei (Shift = proportional)', onClick: () => Editor.change(() => { L.lockAspect = !L.lockAspect; return null; }) }, icon('link'))),
+  h('div', { class: 'prop-row' },
+    numField('X', () => L.x, (v) => moveLayer(L, clone(L), v - L.x, 0), { key: 'x', layer: L }),
+    numField('Y', () => L.y, (v) => moveLayer(L, clone(L), 0, v - L.y), { key: 'y', layer: L })),
+  h('div', { class: 'prop-row' },
+    numField('B', () => L.w, (v) => { const st = clone(L); const prop = !!L.lockAspect; applyRect(L, st, { x: st.x, y: st.y, w: Math.max(1, v), h: prop ? Math.max(1, v) * st.h / st.w : st.h }, prop); if (L.type === 'text') fitTextHeight(L); }, { key: 'w', min: 1, layer: L, title: 'Breite in Exportpixeln' }),
+    numField('H', () => L.h, (v) => { const st = clone(L); const prop = !!L.lockAspect; applyRect(L, st, { x: st.x, y: st.y, w: prop ? Math.max(1, v) * st.w / st.h : st.w, h: Math.max(1, v) }, prop); }, { key: 'h', min: 1, layer: L, title: 'Höhe in Exportpixeln' })),
+  h('div', { class: 'muted small' }, 'Alle Werte in Pixeln des exportierten Bildes.'),
+  h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '4px', marginTop: '8px' } },
+    alignBtn('Links', () => moveLayer(L, clone(L), -L.x, 0)), alignBtn('Mitte', () => moveLayer(L, clone(L), (f.width - L.w) / 2 - L.x, 0), 'horizontal zentrieren'), alignBtn('Rechts', () => moveLayer(L, clone(L), f.width - L.w - L.x, 0)),
+    alignBtn('Oben', () => moveLayer(L, clone(L), 0, -L.y)), alignBtn('Mitte', () => moveLayer(L, clone(L), 0, (f.height - L.h) / 2 - L.y), 'vertikal zentrieren'), alignBtn('Unten', () => moveLayer(L, clone(L), 0, f.height - L.h - L.y))));
+  function alignBtn(label, fn, tip) { return h('button', { class: 'btn sm', style: { justifyContent: 'center' }, title: `Am Format ausrichten: ${tip || label}`, onClick: () => Editor.change(() => { fn(); return L; }) }, label); }
+  box.append(geo);
+  // Typ-spezifisch
+  if (isImgLayer(L)) box.append(imageProps(L));
+  if (L.type === 'gradient') box.append(gradientProps(L));
+  if (L.type === 'fill') box.append(sec('Farbe', h('div', { class: 'prop-line' }, colorField(() => L.color, (v) => (L.color = v), L), h('span', { class: 'small muted' }, 'Füllfarbe'), Editor.pipetteButton ? Editor.pipetteButton((c) => Editor.change(() => { L.color = c; return L; })) : null)));
+  if (L.type === 'text') box.append(textProps(L));
+  // Deckkraft
+  box.append(sec('Ebene',
+    h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, 'Deckkraft'),
+      h('input', { type: 'range', min: 0, max: 100, value: Math.round(L.opacity * 100), class: 'grow', onInput: (e) => { History.begin(); L.opacity = +e.target.value / 100; Editor.requestDraw(); refreshPropValues(); }, onChange: () => { Editor.afterEdit(L); if (History.commit()) UI.refresh('left', 'right'); } }),
+      h('div', { style: { width: '74px' } }, numField('%', () => L.opacity * 100, (v) => (L.opacity = v / 100), { min: 0, max: 100, pct: true, layer: L }))),
+    h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+      h('button', { class: 'btn sm', onClick: () => Editor.duplicate() }, icon('copy'), 'Duplizieren'),
+      h('button', { class: 'btn sm', onClick: () => Editor.change(() => { L.visible = !L.visible; return L; }) }, icon(L.visible ? 'eyeOff' : 'eye'), L.visible ? 'Ausblenden' : 'Einblenden'),
+      h('button', { class: 'btn sm danger', onClick: () => Editor.deleteSel() }, icon('trash'), 'Löschen'))));
+}
+function imageProps(L) {
+  const rec = assetStore.get(L.assetId);
+  const up = layerUpscale(L);
+  const set = Editor.set, f = Editor.fmt, ab = Editor.ab;
+  const opts = L.type === 'logo' ? Object.values(project.assets).filter((a) => a.role === 'logo' && assetStore.has(a.id)) : imageIds().map((id) => project.assets[id]).concat((project.extraImages || []).filter((id) => assetStore.has(id)).map((id) => project.assets[id]));
+  const sel = h('select', { class: 'inp grow', title: 'Bild austauschen – Position, Größe und Ausschnitt bleiben', onChange: (e) => { if (e.target.value === '__file') { e.target.value = L.assetId; pickReplaceFile((id) => replaceAssetOf(L, id)); } else replaceAssetOf(L, e.target.value); } },
+    opts.map((a) => h('option', { value: a.id }, a.name)), h('option', { value: '__file' }, 'Andere Datei …'));
+  sel.value = L.assetId;
+  const s = h('div', { class: 'panel-sec' }, h('div', { class: 'sec-head' }, h('h3', null, L.type === 'logo' ? 'Logo' : 'Bild')),
+    h('div', { class: 'asset-pick' }, h('div', { class: 'ap-thumb' + (L.type === 'logo' ? ' contain' : ''), style: { backgroundImage: rec ? `url("${rec.thumb}")` : '' } }),
+      h('div', { class: 'ap-name' }, rec ? assetName(L.assetId) : '—', h('br'), h('span', { class: 'muted' }, rec ? (rec.isSvg ? 'Vektor (SVG)' : `${rec.w} × ${rec.h} px`) : ''))),
+    L.role === 'logo'
+      ? h('button', { class: 'btn sm block', style: { marginBottom: '8px' }, title: 'Ersetzt das Logo in allen Formaten', onClick: () => $('#fileLogo').click() }, icon('swap'), 'Logo ersetzen (alle Formate)')
+      : h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, 'Austauschen'), sel),
+    h('div', { class: 'kv', style: { marginBottom: '8px' } },
+      h('dt', null, 'Skalierung'), h('dd', null, rec && !rec.isSvg ? `${Math.round(up * 100)} %` : 'Vektor – beliebig'),
+      h('dt', null, 'Ausschnitt'), h('dd', null, coversFrame(L) ? 'füllt den Rahmen' : 'Lücken im Rahmen')),
+    up > 1 + settings.upscaleTolerance / 100 ? h('div', { class: 'note warn', style: { marginBottom: '8px' } }, icon('warn'), h('span', null, `Das Bild wird auf ${Math.round(up * 100)} % hochskaliert und kann unscharf wirken. Ein größeres Quellbild verwenden oder den Ausschnitt vergrößern.`)) : null,
+    h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+      h('button', { class: 'btn sm' + (Editor.crop ? ' on' : ''), title: 'Doppelklick auf das Bild oder Enter', onClick: () => (Editor.crop ? Editor.exitCrop() : Editor.enterCrop()) }, icon('crop'), Editor.crop ? 'Zuschneiden beenden' : 'Zuschneiden'),
+      h('button', { class: 'btn sm', title: 'Bild füllt den Rahmen (zentriert)', onClick: () => Editor.change(() => { const r = assetStore.get(L.assetId); const sc = Math.max(L.w / r.w, L.h / r.h); L.content = { x: (L.w - r.w * sc) / 2, y: (L.h - r.h * sc) / 2, w: r.w * sc, h: r.h * sc }; return L; }) }, icon('fit'), 'Füllen'),
+      L.role === 'main' || L.role === 'logo' ? h('button', { class: 'btn sm', title: 'Position und Ausschnitt wieder automatisch bestimmen', onClick: () => { History.change(() => { L.auto = true; autoLayout(set, ab, f); if (L.role === 'logo' && typeof syncLogoFrom === 'function') syncLogoFrom(set, f, ab); }); toast('Automatik angewendet.'); } }, icon('magic'), 'Automatisch') : null));
+  return s;
+}
+function gradientProps(L) {
+  const stops = L.stops;
+  const stopRow = (i, label) => h('div', { class: 'stop-row' },
+    h('span', { class: 'small', style: { width: '40px', color: 'var(--text2)' } }, label),
+    colorField(() => stops[i].color, (v) => (stops[i].color = v), L),
+    numField('%', () => stops[i].alpha * 100, (v) => (stops[i].alpha = v / 100), { min: 0, max: 100, pct: true, layer: L, title: 'Deckkraft dieses Punkts' }),
+    Editor.pipetteButton ? Editor.pipetteButton((c) => Editor.change(() => { stops[i].color = c; return L; })) : null);
+  return sec('Verlauf',
+    h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, 'Form'), h('div', { class: 'seg' },
+      h('button', { class: L.kind !== 'radial' ? 'on' : '', onClick: () => Editor.change(() => { L.kind = 'linear'; return L; }) }, 'Linear'),
+      h('button', { class: L.kind === 'radial' ? 'on' : '', onClick: () => Editor.change(() => { if (L.kind !== 'radial') { const logo = Editor.ab.layers.find((l) => l.role === 'logo'); if (logo && L.role === 'logoGradient') { L.p1 = { x: logo.x + logo.w / 2, y: logo.y + logo.h / 2 }; L.rx = logo.w * 0.5 + logo.x * 1.6; L.ry = logo.h * 0.5 + logo.y * 2; } else if (!L.rx || L.rx < 2) { L.rx = L.w * 0.3; L.ry = L.h * 0.3; } } L.kind = 'radial'; return L; }) }, 'Radial (Ellipse)'))),
+    stopRow(0, 'Start'), stopRow(1, 'Ende'),
+    h('label', { class: 'chk small', style: { marginTop: '4px' } }, h('input', { type: 'checkbox', checked: !!L.smooth, onChange: (e) => Editor.change(() => { L.smooth = e.target.checked; return L; }) }), 'Weicher Übergang'),
+    h('div', { style: { display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' } },
+      h('button', { class: 'btn sm', title: 'Start- und Endpunkt tauschen', onClick: () => Editor.change(() => { L.stops = [L.stops[1], L.stops[0]]; return L; }) }, icon('swap'), 'Umkehren'),
+      L.role === 'logoGradient' ? h('button', { class: 'btn sm', title: 'Verlauf wieder automatisch hinter dem Logo ausrichten', onClick: () => { History.change(() => { L.auto = true; placeGradient(L, Editor.fmt, Editor.ab); L.visible = true; L.auto = false; if (typeof syncLogoFrom === 'function') syncLogoFrom(Editor.set, Editor.fmt, Editor.ab); }); } }, icon('magic'), 'Am Logo ausrichten') : null),
+    h('div', { class: 'muted small', style: { marginTop: '8px' } }, Editor.drawGradientUI ? 'Punkte direkt auf der Arbeitsfläche ziehen.' : ''));
+}
+function textProps(L) {
+  const ta = h('textarea', { class: 'inp', id: 'propText', rows: 3, style: { width: '100%' }, value: L.text });
+  let begun = false;
+  ta.addEventListener('input', () => { if (!begun) { History.begin(); begun = true; } L.text = ta.value; fitTextHeight(L); Editor.requestDraw(); });
+  ta.addEventListener('change', () => { begun = false; if (History.commit()) UI.refresh('left'); });
+  ta.addEventListener('keydown', (e) => e.stopPropagation());
+  const font = h('select', { class: 'inp grow', onChange: (e) => Editor.change(() => { L.font = e.target.value; fitTextHeight(L); return L; }) },
+    ['Arial, Helvetica, sans-serif', 'Helvetica, Arial, sans-serif', 'Verdana, sans-serif', 'Georgia, serif', '"Times New Roman", serif', 'system-ui, sans-serif', 'Impact, sans-serif'].map((v) => h('option', { value: v }, v.split(',')[0].replace(/"/g, ''))));
+  font.value = L.font;
+  return sec('Text', ta,
+    h('div', { class: 'prop-line', style: { marginTop: '8px' } }, h('span', { class: 'lbl' }, 'Schrift'), font),
+    h('div', { class: 'prop-row three' },
+      numField('Gr', () => L.size, (v) => { L.size = Math.max(4, v); fitTextHeight(L); }, { min: 4, layer: L, title: 'Schriftgröße in Exportpixeln' }),
+      (() => { const s = h('select', { class: 'inp', onChange: (e) => Editor.change(() => { L.weight = +e.target.value; fitTextHeight(L); return L; }) }, [[400, 'Normal'], [600, 'Halbfett'], [700, 'Fett'], [900, 'Schwarz']].map(([v, t]) => h('option', { value: v }, t))); s.value = String(L.weight); return s; })(),
+      colorField(() => L.color, (v) => (L.color = v), L)),
+    h('div', { class: 'seg', style: { marginTop: '4px' } }, ['left', 'center', 'right'].map((a) => h('button', { class: L.align === a ? 'on' : '', onClick: () => Editor.change(() => { L.align = a; return L; }) }, { left: 'Links', center: 'Mitte', right: 'Rechts' }[a]))));
+}
+function artboardProps(box) {
+  const set = Editor.set, f = Editor.fmt, ab = Editor.ab;
+  if (!set || !f || !ab) return;
+  const imgs = imageIds();
+  const rd = ab.info && ab.info.readability;
+  box.append(sec('Format',
+    h('dl', { class: 'kv' }, h('dt', null, 'Name'), h('dd', null, `${f.nr} · ${f.name}`), h('dt', null, 'Export'), h('dd', null, `${f.width} × ${f.height} px`), h('dt', null, 'Verhältnis'), h('dd', null, ratioLabel(f.width, f.height)), h('dt', null, 'Logo'), h('dd', null, f.hasLogo ? 'ja' : 'nein'))));
+  if (imgs.length) {
+    const selImg = h('select', { class: 'inp grow', onChange: (e) => assignImage(set, f, e.target.value) }, imgs.map((id, i) => h('option', { value: id }, `${i + 1}: ${assetName(id)}`)));
+    selImg.value = set.assign[f.id];
+    box.append(sec('Bild', h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, 'Bild'), selImg),
+      h('div', { class: 'muted small' }, 'Tipp: Bild aus der linken Leiste auf die Fläche ziehen tauscht es aus.')));
+  }
+  if (f.hasLogo) {
+    const items = [];
+    if (rd && rd.applicable) {
+      items.push(h('div', { class: 'note ' + (rd.need ? 'info' : ''), style: { marginBottom: '8px' } }, icon(rd.need ? 'gradient' : 'check'),
+        h('span', null, rd.need ? `Hintergrund hinter dem Logo ist ${rd.busy * 100 > settings.readability.maxBusy ? 'unruhig' : 'kontrastarm'} (Kontrast ${String(rd.contrast).replace('.', ',')} : 1) – Verlauf wurde automatisch gesetzt.` : `Logo gut lesbar (Kontrast ${String(rd.contrast).replace('.', ',')} : 1) – kein Verlauf nötig.`)));
+    }
+    items.push(h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: set.syncLogo, onChange: (e) => History.change(() => { set.syncLogo = e.target.checked; }) }), h('i'),
+      h('span', { class: 'small' }, 'Logo- und Verlaufsänderungen auf alle Logo-Formate dieses Sets übertragen')));
+    box.append(sec('Logo', items));
+  }
+  const warns = artboardWarnings(set, f);
+  if (warns.length) box.append(sec('Hinweise', h('div', { class: 'warn-list' }, warns.map((w) => h('button', { class: 'warn-item', onClick: () => w.layerId && Editor.select(w.layerId) }, icon('warn'), h('span', null, w.text))))));
+  box.append(sec('Aktionen',
+    h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h('button', { class: 'btn sm', onClick: () => reautoArtboard(set, f) }, icon('magic'), 'Automatik neu anwenden'),
+      h('button', { class: 'btn sm', onClick: () => quickExportOne(set, f) }, icon('download'), 'Dieses Format exportieren'))),
+    sec('Tastenkürzel', h('dl', { class: 'kv' },
+      h('dt', null, h('kbd', null, 'Pfeile')), h('dd', null, '1 px verschieben (Shift: 10 px)'),
+      h('dt', null, h('kbd', null, 'Shift')), h('dd', null, 'proportional skalieren'),
+      h('dt', null, h('kbd', null, 'Alt')), h('dd', null, 'vom Mittelpunkt skalieren' + (Editor.drawMeasure ? ' / Abstände messen' : '')),
+      Editor.snapMove ? [h('dt', null, h('kbd', null, 'Strg')), h('dd', null, 'Einrasten aus (gedrückt halten)')] : null,
+      h('dt', null, h('kbd', null, 'Enter')), h('dd', null, 'Zuschneiden ein/aus'),
+      h('dt', null, h('kbd', null, 'Strg+D')), h('dd', null, 'Duplizieren'),
+      h('dt', null, h('kbd', null, 'Entf')), h('dd', null, 'Löschen'),
+      h('dt', null, h('kbd', null, 'Strg+Z')), h('dd', null, 'Rückgängig'),
+      h('dt', null, h('kbd', null, 'Strg+0')), h('dd', null, 'Einpassen'),
+      h('dt', null, h('kbd', null, 'Bild ↑↓')), h('dd', null, 'Format wechseln'))));
 }
 
 /* ======================= 13  Tastatur ======================= */
