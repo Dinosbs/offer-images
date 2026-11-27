@@ -2070,7 +2070,7 @@ async function importFiles(fileList, target = 'auto', opts = {}) {
 
 /* ---------- Drag & Drop von Dateien ---------- */
 let dragDepth = 0;
-function hideDropOverlay() { $('#dropOverlay').hidden = true; }
+function hideDropOverlay() { dragDepth = 0; $('#dropOverlay').hidden = true; for (const d of document.querySelectorAll('.drop')) d.classList.remove('over'); }
 function setupDnD() {
   const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
   window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; dragDepth++; $('#dropOverlay').hidden = false; });

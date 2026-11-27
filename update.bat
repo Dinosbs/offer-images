@@ -92,7 +92,7 @@ if errorlevel 1 (
   echo   %REPO_URL%
   goto :fertig
 )
-for /d %%d in ("%TMPD%\*") do xcopy "%%d\*" "%CD%\" /e /y /q >nul
+for /d %%d in ("%TMPD%\*") do xcopy "%%d\*" "%CD%\." /e /y /q /i >nul
 if errorlevel 1 (
   echo   [FEHLER] Dateien konnten nicht kopiert werden. Ist die HTML-Datei noch geoeffnet?
   goto :fertig
