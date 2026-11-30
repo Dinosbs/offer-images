@@ -161,6 +161,15 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
 .tile-actions .ib{background:rgba(255,255,255,.95);box-shadow:0 1px 2px rgba(0,0,0,.2)}
 .tile-empty{display:grid;place-items:center;color:var(--text3);font-size:12px;text-align:center;padding:10px}
 
+/* ---------- Mehrere Sets ---------- */
+.asset-group{border-radius:8px;padding:6px;margin:0 -6px 8px}
+.asset-group.over{background:var(--accentWeak);outline:2px dashed var(--accent)}
+.asset-group-head{display:flex;gap:8px;align-items:baseline;margin-bottom:6px}
+.set.set-over{outline:2px dashed var(--accent);outline-offset:8px;border-radius:10px}
+.drop.set-empty{min-height:150px;max-width:640px}
+.new-set{display:flex;align-items:center;gap:10px;width:100%;max-width:640px;padding:14px 16px;border:2px dashed #b9b9b9;border-radius:12px;background:rgba(255,255,255,.6);color:var(--text2);text-align:left}
+.new-set:hover{border-color:var(--accent);background:var(--accentWeak);color:var(--accent2)}
+.new-set svg.ic{width:20px;height:20px}
 /* ---------- Editor ---------- */
 #editor{position:absolute;inset:0;display:flex;flex-direction:column}
 #editorBar{height:40px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--border)}
@@ -866,6 +875,16 @@ const activeFormats = () => project.formats.filter((f) => f.enabled);
 const setById = (id) => project.sets.find((s) => s.id === id);
 const imageIds = () => project.imageOrder.filter((id) => assetStore.has(id));
 const assetName = (id) => (project.assets[id] ? project.assets[id].name : '–');
+/** Bilder eines Sets: im Modus „Bilder verteilen“ der eigene Bilder-Pool des Sets, sonst alle. */
+function setImages(set) {
+  const imgs = imageIds();
+  if (!set || project.mode !== 'distribute') return imgs;
+  return Array.isArray(set.images) ? set.images.filter((id) => imgs.includes(id)) : imgs;
+}
+const setHasImages = (set) => setImages(set).length > 0;
+function newSet(name, images = []) {
+  return { id: uid('set'), name, imageId: null, images, assign: {}, slotAssign: {}, manualAssign: {}, syncLogo: true, artboards: {} };
+}
 function nextSetName() {
   const used = new Set(project.sets.map((s) => s.name));
   for (let i = 1; ; i++) if (!used.has('Set' + i)) return 'Set' + i;
@@ -886,7 +905,7 @@ function slotRect(f, i, n = galleryCount(f)) {
 /** Bilder je Feld: Feld 1 = Zuordnung des Formats, weitere Felder = eigene Zuordnung oder
     die nächsten Bilder in der Reihenfolge. */
 function slotImages(set, f) {
-  const n = galleryCount(f), imgs = imageIds();
+  const n = galleryCount(f), imgs = setImages(set);
   const first = set.assign[f.id];
   const out = [first];
   const extra = (set.slotAssign && set.slotAssign[f.id]) || [];
@@ -941,10 +960,17 @@ function ensureStructure() {
   const imgs = imageIds();
   if (!imgs.length) { project.sets = []; return; }
   if (project.mode === 'distribute') {
-    if (!project.sets.length) project.sets.push({ id: uid('set'), name: 'Set1', imageId: null, assign: {}, syncLogo: true, artboards: {} });
-    project.sets.length = 1;
-    const s = project.sets[0];
-    for (const f of project.formats) if (!imgs.includes(s.assign[f.id])) s.assign[f.id] = imgs[0];
+    // Mehrere Sets mit je eigenem Bilder-Pool. Ältere Projekte: das eine Set bekommt alle Bilder.
+    if (!project.sets.length) project.sets.push(newSet('Set1', imgs.slice()));
+    for (const s of project.sets) if (!Array.isArray(s.images)) s.images = project.sets.length === 1 ? imgs.slice() : [];
+    // Bilder ohne Set (z. B. im Modus „Set pro Bild“ hinzugekommen) kommen ins erste Set
+    const inSome = new Set(project.sets.flatMap((s) => s.images));
+    const orphans = imgs.filter((id) => !inSome.has(id));
+    if (orphans.length) project.sets[0].images.push(...orphans);
+    for (const s of project.sets) {
+      s.images = s.images.filter((id, i, a) => imgs.includes(id) && a.indexOf(id) === i);
+      for (const f of project.formats) if (!s.images.includes(s.assign[f.id])) s.assign[f.id] = s.images[0];
+    }
   } else {
     project.sets = project.sets.filter((s) => imgs.includes(s.imageId));
     for (const id of imgs) {
@@ -969,7 +995,8 @@ function syncArtboards(set) {
       const want = slotImages(set, f);
       for (const L of mains) {
         const id = want[L.slot || 0];
-        if (id && L.assetId !== id) { replaceLayerAsset(L, id); changed = true; }
+        if (!id) { ab.layers = ab.layers.filter((x) => x !== L); changed = true; }      // Set hat keine Bilder mehr
+        else if (L.assetId !== id) { replaceLayerAsset(L, id); changed = true; }
       }
     }
     const logo = ab.layers.find((l) => l.role === 'logo');
@@ -1196,9 +1223,10 @@ function setSlotImage(set, f, slot, id) {
     - Von Hand zugeordnete oder zugeschnittene Felder bleiben unberührt (außer force).
     Gibt die Änderungen zurück: [{f, slot, id}]. */
 function autoAssign(set, force = false) {
-  const imgs = imageIds();
-  if (!imgs.length) return [];
   const distribute = project.mode === 'distribute';
+  const all = imageIds();
+  const imgs = distribute ? setImages(set) : all;        // „Bilder verteilen“: nur die Bilder dieses Sets
+  if (!imgs.length) return [];
   if (force) set.manualAssign = {};
   const slots = [];
   for (const f of activeFormats()) {
@@ -1210,7 +1238,7 @@ function autoAssign(set, force = false) {
       slots.push({ f, i, n, cur: cur[i], locked });
     }
   }
-  const pool = distribute ? imgs : imgs.filter((id) => id !== set.imageId);
+  const pool = distribute ? imgs : all.filter((id) => id !== set.imageId);
   if (!pool.length) return [];
   const bonus = (id) => 0.02 * (1 - imgs.indexOf(id) / imgs.length);   // bei Gleichstand: frühere Bilder zuerst
   const fit = (id, sl) => imageFit(id, sl.f, sl.i) + bonus(id);
@@ -1260,7 +1288,7 @@ function autoAssign(set, force = false) {
 function unusedImages(set) {
   const used = new Set();
   for (const f of activeFormats()) for (const id of slotImages(set, f)) used.add(id);
-  return imageIds().filter((id) => !used.has(id));
+  return setImages(set).filter((id) => !used.has(id));
 }
 
 /** Verlauf hinter dem Logo aus der Ecke oben links. `reach` = Verlaufsposition (0…1) an der
@@ -1588,7 +1616,7 @@ function uniqueName(name, used) {
 /** Liste der Exportaufträge: scope = 'all' | 'set' | 'one'. */
 function exportJobs(scope, setId, formatId) {
   const jobs = [];
-  const sets = scope === 'all' ? project.sets : project.sets.filter((s) => s.id === setId);
+  const sets = (scope === 'all' ? project.sets : project.sets.filter((s) => s.id === setId)).filter(setHasImages);
   for (const s of sets) for (const f of activeFormats()) {
     if (scope === 'one' && f.id !== formatId) continue;
     if (s.artboards[f.id]) jobs.push({ set: s, f, ab: s.artboards[f.id] });
@@ -1678,7 +1706,7 @@ function buildTopbar() {
   pn.addEventListener('change', () => { const v = pn.value.trim() || 'Projekt'; History.change(() => { project.name = v; }); });
   pn.addEventListener('keydown', (e) => { if (e.key === 'Enter') pn.blur(); });
   $('#tbImport').append(
-    h('button', { class: 'btn', title: 'Bilder hinzufügen (JPG, PNG, WebP)', onClick: () => $('#fileImages').click() }, icon('image'), 'Bilder'),
+    h('button', { class: 'btn', title: 'Bilder hinzufügen (JPG, PNG, WebP)', onClick: () => pickImagesFor(null) }, icon('image'), 'Bilder'),
     h('button', { class: 'btn', title: 'Logo hinzufügen oder ersetzen (SVG, PNG …)', onClick: () => $('#fileLogo').click() }, icon('logo'), 'Logo'),
   );
   $('#tbHistory').append(
@@ -1699,7 +1727,7 @@ function renderTopbar() {
   const mw = $('#modeWrap'); mw.innerHTML = '';
   const n = imageIds().length;
   mw.append(h('div', { class: 'seg', title: n < 2 ? 'Relevant, sobald mehrere Bilder geladen sind' : 'Wie sollen mehrere Bilder verwendet werden?' },
-    h('button', { class: project.mode === 'distribute' ? 'on' : '', onClick: () => switchMode('distribute') }, 'Ein Set'),
+    h('button', { class: project.mode === 'distribute' ? 'on' : '', title: 'Ein oder mehrere Sets – die Bilder jedes Sets werden automatisch auf seine Formate verteilt', onClick: () => switchMode('distribute') }, 'Bilder verteilen'),
     h('button', { class: project.mode === 'perImage' ? 'on' : '', onClick: () => switchMode('perImage') }, 'Ein Set pro Bild'),
   ));
   $('#btnSettings').hidden = typeof openSettingsDialog !== 'function';
@@ -1789,7 +1817,7 @@ function askMode(count) {
       title: `${count} Bilder – wie sollen sie verwendet werden?`,
       body: [
         h('div', { class: 'choice-cards' },
-          card('distribute', 'Ein Set, Bilder verteilen', 'Alle Formate bilden ein Set. Jedes Format bekommt automatisch das Bild, das vom Seitenverhältnis und Motiv am besten passt – änderbar unter jeder Kachel.', [bar('a', 30), bar('b', 22), bar('a', 40), bar('c', 26)]),
+          card('distribute', 'Bilder auf die Formate verteilen', 'Die Bilder bilden ein Set. Jedes Format bekommt automatisch das Bild, das vom Seitenverhältnis und Motiv am besten passt. Weitere Sets mit eigenen Bildern lassen sich jederzeit anlegen („+ Neues Set“).', [bar('a', 30), bar('b', 22), bar('a', 40), bar('c', 26)]),
           card('perImage', 'Ein Set pro Bild', `Jedes Bild ergibt ein komplettes Set mit allen Formaten (${count} Bilder → ${count} Sets).`, [bar('a', 30), bar('a', 22), bar('b', 30), bar('b', 22), bar('c', 30)]),
         ),
         h('p', { class: 'muted small', style: { margin: 0 } }, 'Du kannst das jederzeit oben in der Leiste umstellen.'),
@@ -1805,7 +1833,7 @@ function renderLeft() {
   if (UI.view === 'editor' && typeof renderEditorLeft === 'function') { renderEditorLeft(root); return; }
   root.append(assetsSection(), logoSection(), formatsSummarySection());
 }
-function assetThumb(id, i) {
+function assetThumb(id, i, set) {
   const a = project.assets[id], rec = assetStore.get(id);
   const el = h('div', {
     class: 'asset', draggable: 'true', title: `${a.name}\n${rec.w} × ${rec.h} px\nAuf eine Kachel ziehen, um das Bild dort zu verwenden.` + (typeof openFocusDialog === 'function' ? '\nDoppelklick: Fokuspunkt setzen' : ''),
@@ -1816,17 +1844,78 @@ function assetThumb(id, i) {
   h('span', { class: 'anr' }, String(i + 1)),
   a.focus ? h('span', { class: 'anr', style: { left: 'auto', right: '3px', top: 'auto', bottom: '18px', background: 'var(--accent)' }, title: 'Fokuspunkt gesetzt' }, icon('target')) : null,
   h('span', { class: 'an' }, a.name),
-  h('button', { class: 'ax', title: 'Bild entfernen', onClick: (e) => { e.stopPropagation(); removeImage(id); } }, icon('x')));
+  h('button', { class: 'ax', title: set ? `Aus ${set.name} entfernen` : 'Bild entfernen', onClick: (e) => { e.stopPropagation(); removeImage(id, set); } }, icon('x')));
   return el;
 }
 function assetsSection() {
   const ids = imageIds();
-  const grid = h('div', { class: 'assets' }, ids.map(assetThumb),
-    h('button', { class: 'asset add', title: 'Bilder hinzufügen', onClick: () => $('#fileImages').click() }, icon('plus'), 'Hinzufügen'));
-  return h('div', { class: 'panel-sec' },
-    h('div', { class: 'sec-head' }, h('h3', null, `Bilder (${ids.length})`)),
-    grid,
-    ids.length > 1 && project.mode === 'distribute' ? h('div', { class: 'muted small', style: { marginTop: '8px' } }, 'Bild auf eine Kachel ziehen, um es dem Format zuzuordnen.') : null);
+  const distribute = project.mode === 'distribute';
+  const newSetBtn = distribute && ids.length ? h('button', { class: 'btn sm ghost', title: 'Weiteres Set mit eigenen Bildern anlegen', onClick: () => newSetAction() }, icon('plus'), 'Neues Set') : null;
+  if (!distribute || project.sets.length < 2) {
+    const grid = h('div', { class: 'assets' }, ids.map((id, i) => assetThumb(id, i)),
+      h('button', { class: 'asset add', title: 'Bilder hinzufügen', onClick: () => pickImagesFor(null) }, icon('plus'), 'Hinzufügen'));
+    return h('div', { class: 'panel-sec' },
+      h('div', { class: 'sec-head' }, h('h3', null, `Bilder (${ids.length})`), newSetBtn),
+      grid,
+      ids.length > 1 && distribute ? h('div', { class: 'muted small', style: { marginTop: '8px' } }, 'Bild auf eine Kachel ziehen, um es dem Format zuzuordnen.') : null);
+  }
+  const sec = h('div', { class: 'panel-sec scroll', style: { maxHeight: '58%' } }, h('div', { class: 'sec-head' }, h('h3', null, `Bilder (${ids.length})`), newSetBtn));
+  for (const set of project.sets) {
+    const pool = setImages(set);
+    const group = h('div', { class: 'asset-group' },
+      h('div', { class: 'asset-group-head' }, h('b', null, set.name), h('span', { class: 'muted small' }, `${pool.length} Bild${pool.length === 1 ? '' : 'er'}`)),
+      h('div', { class: 'assets' }, pool.map((id, i) => assetThumb(id, i, set)),
+        h('button', { class: 'asset add', title: `Bilder zu ${set.name} hinzufügen`, onClick: () => pickImagesFor(set.id) }, icon('plus'), 'Hinzufügen')));
+    // Bild aus einem anderen Set hierher ziehen → auch in diesem Set verwenden
+    group.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('application/x-bsg-asset')) { e.preventDefault(); group.classList.add('over'); } });
+    group.addEventListener('dragleave', (e) => { if (!group.contains(e.relatedTarget)) group.classList.remove('over'); });
+    group.addEventListener('drop', (e) => { group.classList.remove('over'); const id = e.dataTransfer.getData('application/x-bsg-asset'); if (id) { e.preventDefault(); addToSet(set, id); } });
+    sec.append(group);
+  }
+  sec.append(h('div', { class: 'muted small' }, 'Bild auf ein anderes Set ziehen, um es dort mitzuverwenden.'));
+  return sec;
+}
+/* ---------- Sets mit eigenen Bildern ---------- */
+let pendingImportSet = null;
+/** Dateiauswahl für Bilder; setId = Ziel-Set (null = nachfragen, falls mehrere Sets). */
+function pickImagesFor(setId) { pendingImportSet = setId || null; $('#fileImages').click(); }
+function newSetAction() {
+  let created = null;
+  History.change(() => { created = newSet(nextSetName()); project.sets.push(created); project.mode = 'distribute'; project.modeChosen = true; ensureStructure(); });
+  UI.scrollToSet = created.id;
+  toast(`${created.name} angelegt – jetzt die Bilder dafür auswählen.`);
+  pickImagesFor(created.id);
+}
+async function deleteSet(set) {
+  const pool = setImages(set);
+  const only = pool.filter((id) => !project.sets.some((o) => o !== set && setImages(o).includes(id)));
+  if (!(await confirmDialog(`Set „${set.name}“ löschen?${only.length ? ` ${only.length} Bild${only.length === 1 ? '' : 'er'}, die nur in diesem Set vorkommen, werden ebenfalls entfernt.` : ''}`, 'Löschen', true))) return;
+  History.change(() => {
+    project.sets = project.sets.filter((o) => o !== set);
+    project.imageOrder = project.imageOrder.filter((id) => !only.includes(id));
+    ensureStructure();
+  });
+  toast(`${set.name} gelöscht – Strg+Z macht es rückgängig.`);
+}
+function addToSet(set, id) {
+  if (!project.assets[id] || project.assets[id].role !== 'image') return;
+  if (setImages(set).includes(id)) { toast(`Das Bild ist bereits in ${set.name}.`); return; }
+  History.change(() => { set.images = (set.images || []).concat(id); ensureStructure(); autoAssign(set); });
+  toast(`${assetName(id)} wird jetzt auch in ${set.name} verwendet.`);
+}
+/** Nachfrage beim Import, wenn es mehrere Sets gibt und kein Ziel feststeht. */
+function askTargetSet(count) {
+  return new Promise((resolve) => {
+    let m;
+    m = modal({
+      title: `${count} Bild${count === 1 ? '' : 'er'} – in welches Set?`,
+      body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+        project.sets.map((st) => h('button', { class: 'choice', style: { flexDirection: 'row', alignItems: 'center', gap: '10px' }, onClick: () => m.close(st.id) },
+          h('b', null, st.name), h('span', null, `${setImages(st).length} Bild${setImages(st).length === 1 ? '' : 'er'}`))),
+        h('button', { class: 'choice', style: { flexDirection: 'row', alignItems: 'center', gap: '10px' }, onClick: () => m.close('new') }, icon('plus'), h('b', null, 'Neues Set'), h('span', null, 'mit diesen Bildern anlegen'))),
+      onClose: (v) => resolve(v || null),
+    });
+  });
 }
 function logoSection() {
   const id = project.logoId, rec = id && assetStore.get(id);
@@ -1872,7 +1961,7 @@ function renderEmpty() {
     h('h1', null, 'Banner-Set erstellen'),
     h('p', null, 'Bilder und Logo hineinziehen – alle Formate werden automatisch erstellt. Danach bei Bedarf nachjustieren und mit einem Klick exportieren.'),
     h('div', { class: 'drops' },
-      h('div', { class: 'drop', dataset: { target: 'images' }, onClick: () => $('#fileImages').click() },
+      h('div', { class: 'drop', dataset: { target: 'images' }, onClick: () => pickImagesFor(null) },
         h('div', { class: 'big' }, icon('image')), h('b', null, 'Bilder hierher ziehen'), h('span', { class: 'muted' }, 'oder klicken zum Auswählen'), h('span', { class: 'muted small' }, 'JPG, PNG, WebP – mehrere möglich')),
       h('div', { class: 'drop' + (hasLogo ? ' done' : ''), dataset: { target: 'logo' }, onClick: () => $('#fileLogo').click() },
         h('div', { class: 'big' }, icon(hasLogo ? 'check' : 'logo')), h('b', null, hasLogo ? 'Logo geladen' : 'Logo hierher ziehen'),
@@ -1909,11 +1998,11 @@ function renderOverview() {
   const st = root.scrollTop;
   root.innerHTML = '';
   const imgs = imageIds();
-  if (project.mode === 'distribute' && imgs.length > 1) {
-    const unused = project.sets[0] ? unusedImages(project.sets[0]) : [];
+  if (project.mode === 'distribute' && (imgs.length > 1 || project.sets.length > 1)) {
+    const unused = project.sets.flatMap((st) => unusedImages(st).map((id) => (project.sets.length > 1 ? `${assetName(id)} (${st.name})` : assetName(id))));
     root.append(h('div', { class: 'ov-hint' }, icon('magic'),
       h('span', { class: 'grow' }, 'Die Bilder werden automatisch nach Seitenverhältnis, Motiv und Auflösung auf die Formate verteilt (Passung in % in der Auswahl). Ändern: Auswahl unter der Kachel oder Bild auf die Kachel ziehen – das bleibt dann so.',
-        unused.length ? h('span', { style: { display: 'block', color: 'var(--warn)', marginTop: '2px' } }, `Nicht verwendet, weil es zu keinem Format gut passt: ${unused.map(assetName).join(', ')}.`) : null),
+        unused.length ? h('span', { style: { display: 'block', color: 'var(--warn)', marginTop: '2px' } }, `Nicht verwendet, weil es zu keinem Format gut passt: ${unused.join(', ')}.`) : null),
       h('button', { class: 'btn sm', title: 'Alle Bilder neu verteilen – auch von Hand gewählte Zuordnungen', onClick: () => autoAssignAction() }, icon('magic'), 'Automatisch zuordnen'),
       h('button', { class: 'btn sm ghost', onClick: () => distributeInOrder() }, 'Der Reihe nach')));
   } else {
@@ -1925,21 +2014,52 @@ function renderOverview() {
         onChange: (e) => { const v = e.target.value.trim() || set.name; History.change(() => { set.name = v; }); },
         onKeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } }),
       project.mode === 'perImage' ? h('span', { class: 'badge' }, icon('image'), assetName(set.imageId)) : null,
+      project.mode === 'distribute' ? h('span', { class: 'badge', title: setImages(set).map(assetName).join(', ') }, icon('image'), `${setImages(set).length} Bild${setImages(set).length === 1 ? '' : 'er'}`) : null,
+      project.mode === 'distribute' ? h('button', { class: 'btn sm ghost', title: `Bilder zu ${set.name} hinzufügen`, onClick: () => pickImagesFor(set.id) }, icon('plus'), 'Bilder') : null,
       h('span', { class: 'spacer' }),
       typeof openBackendDialog === 'function' ? (() => {
         const n = (String(set.offerIds || '').match(/\d+/g) || []).length;
         return h('button', { class: 'btn sm ghost', title: n ? `Offer-IDs: ${set.offerIds}` : 'Offer-IDs festlegen und ins Backend laden', onClick: () => openBackendDialog(set.id) }, icon('upload'), n ? `${n} Offer-ID${n === 1 ? '' : 's'}` : 'Offer-IDs');
       })() : null,
       h('button', { class: 'btn sm ghost', title: 'Automatik für alle Formate dieses Sets neu anwenden (setzt manuelle Änderungen zurück)', onClick: () => reautoSet(set) }, icon('magic'), 'Automatik neu'),
-      h('button', { class: 'btn sm', onClick: () => openExportDialog('set', set.id) }, icon('download'), 'Set exportieren'));
-    const tiles = h('div', { class: 'tiles' });
-    for (const f of project.formats) {
-      if (!f.enabled) continue;
-      tiles.append(tileEl(set, f));
+      h('button', { class: 'btn sm', onClick: () => openExportDialog('set', set.id) }, icon('download'), 'Set exportieren'),
+      project.mode === 'distribute' && project.sets.length > 1 ? h('button', { class: 'ib', title: `${set.name} löschen`, onClick: () => deleteSet(set) }, icon('trash')) : null);
+    let body;
+    if (!setHasImages(set)) {
+      for (const b of $$('button', head)) if (/Offer-ID|Automatik|exportieren/.test(b.textContent)) b.remove();
+      body = h('div', { class: 'drop set-empty', onClick: () => pickImagesFor(set.id) },
+        h('div', { class: 'big' }, icon('image')), h('b', null, `Bilder für ${set.name} hierher ziehen`), h('span', { class: 'muted' }, 'oder klicken zum Auswählen – sie werden automatisch auf die Formate dieses Sets verteilt'));
+    } else {
+      body = h('div', { class: 'tiles' });
+      for (const f of project.formats) {
+        if (!f.enabled) continue;
+        body.append(tileEl(set, f));
+      }
     }
-    root.append(h('section', { class: 'set' }, head, tiles));
+    const section = h('section', { class: 'set', dataset: { setId: set.id } }, head, body);
+    if (project.mode === 'distribute') {
+      // Dateien oder ein Bild aus der linken Leiste auf das Set ziehen → in dieses Set
+      section.addEventListener('dragover', (e) => { const t = e.dataTransfer.types; if (t.includes('Files') || t.includes('application/x-bsg-asset')) { e.preventDefault(); section.classList.add('set-over'); hideDropOverlay(); } });
+      section.addEventListener('dragleave', (e) => { if (!section.contains(e.relatedTarget)) section.classList.remove('set-over'); });
+      section.addEventListener('drop', (e) => {
+        section.classList.remove('set-over');
+        const id = e.dataTransfer.getData('application/x-bsg-asset');
+        if (id) { e.preventDefault(); e.stopPropagation(); addToSet(set, id); return; }
+        if (e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); hideDropOverlay(); importFiles(e.dataTransfer.files, 'auto', { setId: set.id }); }
+      });
+    }
+    root.append(section);
+  }
+  if (project.mode === 'distribute') {
+    root.append(h('button', { class: 'new-set', onClick: () => newSetAction() }, icon('plus'), h('b', null, 'Neues Set'), h('span', { class: 'muted' }, 'mit eigenen Bildern – sie werden automatisch auf die Formate dieses Sets verteilt')));
   }
   root.scrollTop = st;
+  // nach „Neues Set“ bzw. Import in ein bestimmtes Set dorthin scrollen
+  if (UI.scrollToSet) {
+    const el = root.querySelector(`section.set[data-set-id="${UI.scrollToSet}"]`);
+    UI.scrollToSet = null;
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 }
 function tileEl(set, f) {
   const ab = set.artboards[f.id];
@@ -1958,7 +2078,7 @@ function tileEl(set, f) {
     h('button', { class: 'ib', title: 'Dieses Format exportieren', onClick: (e) => { e.stopPropagation(); quickExportOne(set, f); } }, icon('download')));
   const foot = h('div', { class: 'tile-foot' }, h('span', { class: 'tile-title' }, `${f.nr} · ${f.name}`), h('span', { class: 'spacer' }), h('span', { class: 'tile-dim' }, `${f.width} × ${f.height}`));
   let assign = null;
-  const imgs = imageIds();
+  const imgs = project.mode === 'distribute' ? setImages(set) : imageIds();
   if (imgs.length > 1 && (project.mode === 'distribute' || n > 1)) {
     // Galerie: ein Auswahlfeld je Bildfeld; im Modus „Set pro Bild“ nur die zusätzlichen Felder
     const ids = slotImages(set, f);
@@ -2012,6 +2132,11 @@ function dropAssetOnArtboard(set, f, id, slot = 0) {
 /** Bild einem Format zuordnen – bei Galerie-Formaten einem bestimmten Feld (0 = erstes). */
 function assignImage(set, f, id, slot = 0) {
   const ab = set.artboards[f.id];
+  if (project.mode === 'distribute' && !setImages(set).includes(id)) {
+    // Bild aus einem anderen Set: in dieses Set übernehmen und zuordnen
+    History.change(() => { set.images = (set.images || []).concat(id); ensureStructure(); setSlotImage(set, f, slot, id); setManual(set, f, slot, true); syncArtboards(set); });
+    return;
+  }
   if (slot > 0) {
     if (slotImages(set, f)[slot] === id && isManual(set, f, slot)) return;
     History.change(() => { setSlotImage(set, f, slot, id); setManual(set, f, slot, true); syncArtboards(set); });
@@ -2021,9 +2146,14 @@ function assignImage(set, f, id, slot = 0) {
   History.change(() => { set.assign[f.id] = id; setManual(set, f, 0, true); if (ab) delete ab.mainRemoved; syncArtboards(set); });
 }
 function distributeInOrder() {
-  const imgs = imageIds(); const set = project.sets[0];
-  if (!set || imgs.length < 2) return;
-  History.change(() => { activeFormats().forEach((f, i) => { set.assign[f.id] = imgs[i % imgs.length]; setManual(set, f, 0, true); }); syncArtboards(set); });
+  History.change(() => {
+    for (const set of project.sets) {
+      const imgs = setImages(set);
+      if (imgs.length < 2) continue;
+      activeFormats().forEach((f, i) => { set.assign[f.id] = imgs[i % imgs.length]; setManual(set, f, 0, true); });
+      syncArtboards(set);
+    }
+  });
   toast('Bilder der Reihe nach auf die Formate verteilt.');
 }
 /** Knopf „Automatisch zuordnen“: alle Felder neu verteilen (auch von Hand gewählte). */
@@ -2084,9 +2214,9 @@ function deriveSets(prev, mode) {
   const imgs = imageIds();
   if (!prev.length) return [];
   if (mode === 'perImage') {
-    const D = prev[0];
     return imgs.map((img, i) => {
-      const s = { id: uid('set'), name: i === 0 ? D.name : 'Set' + (i + 1), imageId: img, assign: {}, slotAssign: {}, manualAssign: {}, syncLogo: D.syncLogo, artboards: {} };
+      const D = prev.find((p) => setImages(p).includes(img)) || prev[0];   // Set, aus dem das Bild stammt
+      const s = { id: uid('set'), name: 'Set' + (i + 1), imageId: img, assign: {}, slotAssign: {}, manualAssign: {}, syncLogo: D.syncLogo, artboards: {} };
       for (const f of project.formats) {
         s.assign[f.id] = img;
         if (D.assign[f.id] === img && D.artboards[f.id]) {
@@ -2098,14 +2228,20 @@ function deriveSets(prev, mode) {
     });
   }
   const S0 = prev[0];
-  const D = { id: uid('set'), name: 'Set1', imageId: null, assign: {}, slotAssign: clone(S0.slotAssign || {}), syncLogo: S0.syncLogo, artboards: {} };
+  const D = Object.assign(newSet('Set1', imgs.slice()), { slotAssign: clone(S0.slotAssign || {}), syncLogo: S0.syncLogo });
   for (const f of project.formats) {
     D.assign[f.id] = S0.assign[f.id] || S0.imageId;
     if (S0.artboards[f.id]) D.artboards[f.id] = cloneArtboard(S0.artboards[f.id]);
   }
   return [D];
 }
-async function removeImage(id) {
+async function removeImage(id, fromSet) {
+  if (fromSet && project.mode === 'distribute' && project.sets.some((o) => o !== fromSet && setImages(o).includes(id))) {
+    // Bild ist auch in anderen Sets: nur aus diesem Set nehmen
+    History.change(() => { fromSet.images = setImages(fromSet).filter((x) => x !== id); ensureStructure(); autoAssign(fromSet); });
+    toast(`${assetName(id)} aus ${fromSet.name} entfernt.`);
+    return;
+  }
   const used = project.sets.some((s) => Object.values(s.assign).includes(id));
   if (used && !(await confirmDialog(`„${assetName(id)}“ entfernen? Formate, die dieses Bild nutzen, bekommen ein anderes Bild${project.mode === 'perImage' ? ' bzw. das zugehörige Set wird entfernt' : ''}.`, 'Entfernen', true))) return;
   History.change(() => {
@@ -2138,7 +2274,7 @@ function renderRight() {
   if (!imgs.length) return;
   // Hinweise gruppiert: pro Set und Art (bei Hochskalierung zusätzlich pro Bild)
   const groups = new Map();
-  for (const s of project.sets) for (const f of activeFormats()) for (const w of artboardWarnings(s, f)) {
+  for (const s of project.sets.filter(setHasImages)) for (const f of activeFormats()) for (const w of artboardWarnings(s, f)) {
     const ab = s.artboards[f.id];
     const L = w.layerId && ab.layers.find((l) => l.id === w.layerId);
     const key = s.id + '|' + w.kind + '|' + (L ? L.assetId : '');
@@ -2162,7 +2298,7 @@ function renderRight() {
     })));
   } else wsec.append(h('p', { class: 'muted small', style: { margin: 0 } }, 'Keine Hochskalierung, keine Lücken. Alles bereit für den Export.'));
   root.append(wsec);
-  const n = project.sets.length * activeFormats().length;
+  const n = project.sets.filter(setHasImages).length * activeFormats().length;
   const ex = settings.export;
   root.append(h('div', { class: 'panel-sec' },
     h('button', { class: 'btn primary block', onClick: () => openExportDialog('all') }, icon('zip'), 'Alles exportieren (ZIP)'),
@@ -2390,6 +2526,12 @@ async function importFiles(fileList, target = 'auto', opts = {}) {
   let autoChanges = 0;
   let mode = null;
   if (!project.modeChosen && before + recs.length > 1) mode = await askMode(before + recs.length);
+  // Ziel-Set: vorgegeben (Set-Knopf, Ablegen auf ein Set/eine Kachel) oder bei mehreren Sets nachfragen
+  let targetSet = opts.setId || (opts.assignTo && opts.assignTo.setId) || null;
+  if (recs.length && (mode || project.mode) === 'distribute' && !targetSet && project.sets.length > 1) {
+    targetSet = await askTargetSet(recs.length);
+    if (!targetSet) { for (const r of recs) assetStore.delete(r.id); if (!logoRec) return; recs = []; }
+  }
   busy(true, 'Formate werden erstellt …');
   await nextFrame();
   try {
@@ -2399,6 +2541,13 @@ async function importFiles(fileList, target = 'auto', opts = {}) {
       for (const r of recs) { project.assets[r.id] = { id: r.id, role: 'image', name: r.name, mime: r.mime, w: r.w, h: r.h, focus: null }; project.imageOrder.push(r.id); }
       if (logoRec) { project.assets[logoRec.id] = { id: logoRec.id, role: 'logo', name: logoRec.name, mime: logoRec.mime, w: logoRec.w, h: logoRec.h, focus: null }; project.logoId = logoRec.id; }
       if (mode) { project.mode = mode; project.modeChosen = true; }
+      if (recs.length && project.mode === 'distribute') {
+        let tgt = targetSet === 'new' ? null : setById(targetSet);
+        if (targetSet === 'new') { tgt = newSet(nextSetName()); project.sets.push(tgt); }
+        if (!tgt && project.sets.length === 1) tgt = project.sets[0];
+        if (tgt) tgt.images = (Array.isArray(tgt.images) ? tgt.images : setImages(tgt)).concat(recs.map((r) => r.id));
+        if (tgt && project.sets.length > 1) UI.scrollToSet = tgt.id;
+      }
       ensureStructure();
       // Bilder automatisch nach Seitenverhältnis und Motiv verteilen
       if (recs.length) for (const st of project.sets) autoChanges += autoAssign(st).length;
@@ -3268,9 +3417,9 @@ function renderEditorLeft(root) {
     h('div', { class: 'sec-head' }, h('h3', null, 'Ebenen'), addBtn),
     layers.length ? list : h('p', { class: 'muted small' }, 'Keine Ebenen. Über + hinzufügen.'),
     h('div', { class: 'muted small', style: { marginTop: '8px' } }, 'Ziehen ändert die Reihenfolge. Oben liegt vorne.')));
-  const imgs = imageIds();
+  const imgs = setImages(set);
   const mini = h('div', { class: 'assets', style: { gridTemplateColumns: 'repeat(4,1fr)' } }, imgs.map((id, i) => assetThumb(id, i)));
-  root.append(h('div', { class: 'panel-sec' }, h('div', { class: 'sec-head' }, h('h3', null, 'Bilder'), h('span', { class: 'muted small' }, 'auf die Fläche ziehen')), mini));
+  root.append(h('div', { class: 'panel-sec' }, h('div', { class: 'sec-head' }, h('h3', null, project.mode === 'distribute' && project.sets.length > 1 ? `Bilder von ${set.name}` : 'Bilder'), h('span', { class: 'muted small' }, 'auf die Fläche ziehen')), mini));
 }
 function openAddLayerMenu(anchor) {
   const items = [];
@@ -3485,7 +3634,7 @@ function textProps(L) {
 function artboardProps(box) {
   const set = Editor.set, f = Editor.fmt, ab = Editor.ab;
   if (!set || !f || !ab) return;
-  const imgs = imageIds();
+  const imgs = setImages(set);
   const rd = ab.info && ab.info.readability;
   box.append(sec('Format',
     h('dl', { class: 'kv' }, h('dt', null, 'Name'), h('dd', null, `${f.nr} · ${f.name}`), h('dt', null, 'Export'), h('dd', null, `${f.width} × ${f.height} px`), h('dt', null, 'Verhältnis'), h('dd', null, ratioLabel(f.width, f.height)), h('dt', null, 'Logo'), h('dd', null, f.hasLogo ? 'ja' : 'nein'))));
@@ -4411,7 +4560,7 @@ function renderBackendButton() {
 }
 
 /* ---------- Quellen der Bilder ---------- */
-function btSets() { return project.sets || []; }
+function btSets() { return (project.sets || []).filter(setHasImages); }
 function btCurSet() { return setById(BT.setId) || btSets()[0] || null; }
 /** Welches Bild käme in ein Feld? Selbst gewählt > Set/Ordner > übernommen (z. B. T4 EN wie T4). */
 function btSource(key, set, depth = 0) {
@@ -4756,7 +4905,8 @@ function setupKeys() {
 function init() {
   project = newProject();
   buildTopbar();
-  $('#fileImages').addEventListener('change', (e) => { importFiles(e.target.files, 'images'); e.target.value = ''; });
+  $('#fileImages').addEventListener('change', (e) => { const setId = pendingImportSet; pendingImportSet = null; importFiles(e.target.files, 'images', { setId }); e.target.value = ''; });
+  $('#fileImages').addEventListener('cancel', () => { pendingImportSet = null; });
   $('#fileLogo').addEventListener('change', (e) => { importFiles(e.target.files, 'logo'); e.target.value = ''; });
   $('#fileProject').addEventListener('change', (e) => { if (e.target.files[0] && typeof openJsonFile === 'function') openJsonFile(e.target.files[0]); e.target.value = ''; });
   setupDnD();

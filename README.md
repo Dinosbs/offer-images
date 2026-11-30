@@ -11,12 +11,22 @@ Browser-Tool, das den Photoshop-Workflow für Angebotsbilder ersetzt: Bilder und
 1. **`Banner-Tool starten.bat`** doppelklicken. Das startet den Bildtausch-Dienst im Hintergrund und öffnet das Tool. Wer nur exportiert, kann auch einfach `banner-set-generator.html` öffnen.
 2. Bilder (JPG, PNG, WebP) und Logo (SVG, PNG, WebP) in die Mitte ziehen.
 3. Bei mehreren Bildern wählen:
-   - **Ein Set:** Die Bilder werden auf die Formate verteilt (Auswahl unter jeder Kachel oder Bild auf die Kachel ziehen).
+   - **Bilder verteilen:** Die Bilder bilden ein Set und werden automatisch auf die Formate verteilt. Weitere Sets mit eigenen Bildern: siehe unten.
    - **Ein Set pro Bild:** Jedes Bild ergibt ein komplettes Set.
 
    Die Wahl lässt sich oben in der Leiste jederzeit ändern.
 4. Kacheln prüfen. Ein Klick auf eine Kachel öffnet den Editor.
 5. **Exportieren** → ZIP mit einem Ordner pro Set, oder **Ins Backend** → direkt in die Offers.
+
+## Mehrere Sets mit eigenen Bildern
+
+Im Modus **Bilder verteilen** hat jedes Set seinen eigenen Bilder-Pool. Die Automatik verteilt nur die Bilder dieses Sets auf seine Formate.
+
+- **Neues Set** (unter den Sets oder links bei „Bilder“): Das Set wird angelegt und die Bildauswahl öffnet sich direkt.
+- **Bilder zu einem Set:** „+ Bilder“ im Kopf des Sets, oder Dateien auf das Set ziehen. Beim Import über die Kopfleiste oder Ablegen ins Leere fragt das Tool, in welches Set (oder „Neues Set“).
+- **Ein Bild in mehreren Sets:** In der linken Leiste das Bild auf ein anderes Set ziehen. Das × am Bild nimmt es aus diesem Set heraus; aus dem Projekt verschwindet es erst, wenn es in keinem Set mehr vorkommt.
+- **Set löschen:** Papierkorb im Kopf des Sets. Bilder, die nur dort vorkommen, werden mit entfernt; Strg+Z macht es rückgängig.
+- **Export:** Ein Ordner je Set. „Ins Backend“ kennt alle Sets mit ihren eigenen Offer-IDs; leere Sets werden übersprungen.
 
 ## Was die Automatik macht
 
