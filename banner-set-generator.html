@@ -1083,13 +1083,22 @@ function placeLogo(L, f) {
 }
 /** Ausschnitt (cover) so wählen, dass möglichst viel Motiv im Bild bleibt,
     nichts Wichtiges an der Kante zerschnitten wird und das Logo frei bleibt. */
-function bestCoverContent(rec, W, H, avoid) {
+function bestCoverContent(rec, W, H, avoid) { return coverAnalysis(rec, W, H, avoid).content; }
+/** Bester Ausschnitt plus Bewertung: score (Motiv im Bild, nichts zerschnitten, Logo frei),
+    keep (behaltener Bildanteil), upscale (Exportpixel je Quellpixel). */
+function coverAnalysis(rec, W, H, avoid) {
   const s = Math.max(W / rec.w, H / rec.h);
   const cw = rec.w * s, ch = rec.h * s;
   let ox = (W - cw) / 2, oy = (H - ch) / 2;
+  const keep = clamp((W * H) / (cw * ch), 0, 1);
   const freeX = cw - W > 0.5, freeY = ch - H > 0.5;
-  if (!freeX && !freeY) return { x: ox, y: oy, w: cw, h: ch };
   const sal = getSaliency(rec);
+  if (!freeX && !freeY) {
+    const m0 = sal.w / cw;
+    let cover = 0;
+    for (const z of avoid || []) cover += salRect(sal, (z.x - ox) * m0, (z.y - oy) * m0, (z.x - ox + z.w) * m0, (z.y - oy + z.h) * m0) / sal.total;
+    return { content: { x: ox, y: oy, w: cw, h: ch }, score: 1 - 0.8 * cover, keep, upscale: s };
+  }
   const m = sal.w / cw;
   const ww = W * m, wh = H * m;
   const range = freeX ? cw - W : ch - H;
@@ -1125,7 +1134,7 @@ function bestCoverContent(rec, W, H, avoid) {
     if (score > best + 1e-9) { best = score; bestOff = off; }
   }
   if (freeX) ox = -bestOff; else oy = -bestOff;
-  return { x: ox, y: oy, w: cw, h: ch };
+  return { content: { x: ox, y: oy, w: cw, h: ch }, score: best, keep, upscale: s };
 }
 function placeMain(L, f, ab) {
   const rec = assetStore.get(L.assetId);
@@ -1141,6 +1150,119 @@ function placeMain(L, f, ab) {
   }
   L.content = bestCoverContent(rec, r.w, r.h, avoid);
 }
+/* ---------- Automatische Bildzuordnung nach Seitenverhältnis und Motiv ---------- */
+const fitCache = new Map();
+/** Wie gut passt ein Bild in ein Format (bzw. Galerie-Feld)? 0…1.
+    50 % Motiv (bleibt es im Ausschnitt, wird nichts zerschnitten, bleibt das Logo frei),
+    30 % behaltener Bildanteil (Seitenverhältnis), 20 % Auflösung (keine Hochskalierung). */
+function imageFit(id, f, slot = 0) {
+  const rec = assetStore.get(id);
+  if (!rec) return 0;
+  const n = galleryCount(f), r = slotRect(f, slot, n);
+  const meta = project.assets[id];
+  const logoKey = f.hasLogo && slot === 0 && project.logoId ? project.logoId + JSON.stringify(settings.logo) : '';
+  const key = [id, r.w, r.h, logoKey, meta && meta.focus ? meta.focus.x + ',' + meta.focus.y : '', settings.upscaleTolerance].join('|');
+  if (fitCache.has(key)) return fitCache.get(key);
+  const avoid = [];
+  if (logoKey && assetStore.has(project.logoId)) {
+    const lr = assetStore.get(project.logoId), li = getLogoInfo(lr);
+    const z = computeLogoRect(f, (li.trim.w * lr.w) / (li.trim.h * lr.h));
+    const pad = Math.min(z.w, z.h) * 0.35;
+    avoid.push({ x: z.x - pad - r.x, y: z.y - pad - r.y, w: z.w + 2 * pad, h: z.h + 2 * pad });
+  }
+  const a = coverAnalysis(rec, r.w, r.h, avoid);
+  const up = rec.isSvg ? 0 : Math.max(0, a.upscale - (1 + (settings.upscaleTolerance || 0) / 100));
+  const v = clamp(0.5 * clamp(a.score, 0, 1) + 0.3 * a.keep + 0.2 * (1 - Math.min(1, up / 1.25)), 0, 1);
+  fitCache.set(key, v);
+  return v;
+}
+const isManual = (set, f, slot) => !!(set.manualAssign && set.manualAssign[f.id] && set.manualAssign[f.id][slot]);
+function setManual(set, f, slot, on) {
+  set.manualAssign = set.manualAssign || {};
+  const arr = (set.manualAssign[f.id] || []).slice();
+  arr[slot] = on || undefined;
+  set.manualAssign[f.id] = arr;
+}
+function setSlotImage(set, f, slot, id) {
+  if (slot === 0) { set.assign[f.id] = id; return; }
+  set.slotAssign = set.slotAssign || {};
+  const arr = (set.slotAssign[f.id] || []).slice();
+  arr[slot] = id; set.slotAssign[f.id] = arr;
+}
+/** Verteilt die Bilder automatisch auf Formate und Galerie-Felder.
+    - Jedes freie Feld bekommt das bestpassende Bild (in einer Galerie jedes Bild nur einmal).
+    - Modus „Ein Set“: nicht genutzte Bilder kommen dorthin, wo sie fast genauso gut passen –
+      bevorzugt in hintere Formate, damit die Hauptformate ihr bestes Bild behalten.
+    - Von Hand zugeordnete oder zugeschnittene Felder bleiben unberührt (außer force).
+    Gibt die Änderungen zurück: [{f, slot, id}]. */
+function autoAssign(set, force = false) {
+  const imgs = imageIds();
+  if (!imgs.length) return [];
+  const distribute = project.mode === 'distribute';
+  if (force) set.manualAssign = {};
+  const slots = [];
+  for (const f of activeFormats()) {
+    const n = galleryCount(f), cur = slotImages(set, f), ab = set.artboards[f.id];
+    const mains = ab ? mainLayers(ab) : [];
+    for (let i = 0; i < n; i++) {
+      const main = mains.find((l) => (l.slot || 0) === i);
+      const locked = (!distribute && i === 0) || (!force && (isManual(set, f, i) || (main && !main.auto)));
+      slots.push({ f, i, n, cur: cur[i], locked });
+    }
+  }
+  const pool = distribute ? imgs : imgs.filter((id) => id !== set.imageId);
+  if (!pool.length) return [];
+  const bonus = (id) => 0.02 * (1 - imgs.indexOf(id) / imgs.length);   // bei Gleichstand: frühere Bilder zuerst
+  const fit = (id, sl) => imageFit(id, sl.f, sl.i) + bonus(id);
+  const assign = new Map(slots.map((sl) => [sl, sl.cur]));
+  const sameGallery = (sl, id) => sl.n > 1 && slots.some((o) => o !== sl && o.f === sl.f && assign.get(o) === id);
+  // 1) bestes Bild je freiem Feld – erst alle freien Felder leeren, damit in Galerien
+  //    nur feste und bereits neu belegte Felder als „schon vergeben“ zählen
+  for (const sl of slots) if (!sl.locked) assign.set(sl, null);
+  for (const sl of slots) {
+    if (sl.locked) continue;
+    let best = null, bv = -1;
+    for (const id of pool) {
+      if (sameGallery(sl, id) || (!distribute && sl.n > 1 && id === set.imageId)) continue;
+      const v = fit(id, sl);
+      if (v > bv) { bv = v; best = id; }
+    }
+    assign.set(sl, best || sl.cur);
+  }
+  // 2) nicht genutzte Bilder unterbringen, wo sie fast genauso gut passen (Modus „Ein Set“)
+  if (distribute) {
+    const uses = () => { const m = new Map(); for (const id of assign.values()) m.set(id, (m.get(id) || 0) + 1); return m; };
+    const maxFit = (id) => Math.max(0, ...slots.filter((sl) => !sl.locked).map((sl) => fit(id, sl)));
+    const unused = pool.filter((id) => !uses().has(id)).sort((a, b) => maxFit(b) - maxFit(a));
+    for (const u of unused) {
+      const cnt = uses();
+      // hinterstes Format, in das das Bild fast genauso gut passt – die vorderen
+      // (Haupt-)Formate behalten ihr bestes Bild
+      for (let k = slots.length - 1; k >= 0; k--) {
+        const sl = slots[k], cur = assign.get(sl);
+        if (sl.locked || (cnt.get(cur) || 0) < 2 || sameGallery(sl, u)) continue;
+        if (fit(cur, sl) - fit(u, sl) <= 0.15) { assign.set(sl, u); break; }
+      }
+    }
+  }
+  const changes = [];
+  for (const sl of slots) {
+    const id = assign.get(sl);
+    if (sl.locked || !id || id === sl.cur) continue;
+    setSlotImage(set, sl.f, sl.i, id);
+    if (force) { const ab = set.artboards[sl.f.id]; const m = ab && mainLayers(ab).find((l) => (l.slot || 0) === sl.i); if (m) m.auto = true; }
+    changes.push({ f: sl.f, slot: sl.i, id });
+  }
+  if (changes.length) syncArtboards(set);
+  return changes;
+}
+/** Bilder, die nirgends verwendet werden (Modus „Ein Set“). */
+function unusedImages(set) {
+  const used = new Set();
+  for (const f of activeFormats()) for (const id of slotImages(set, f)) used.add(id);
+  return imageIds().filter((id) => !used.has(id));
+}
+
 /** Verlauf hinter dem Logo aus der Ecke oben links. `reach` = Verlaufsposition (0…1) an der
     äußeren Logo-Ecke – kleiner heißt: weiter in den deckenden Bereich.
     Ellipse (Standard): Mittelpunkt oben links, Radien im Seitenverhältnis der Logo-Box.
@@ -1667,7 +1789,7 @@ function askMode(count) {
       title: `${count} Bilder – wie sollen sie verwendet werden?`,
       body: [
         h('div', { class: 'choice-cards' },
-          card('distribute', 'Ein Set, Bilder verteilen', 'Alle Formate bilden ein Set. Du legst pro Format fest, welches Bild hineinkommt (Auswahl unter jeder Kachel oder Bild auf die Kachel ziehen).', [bar('a', 30), bar('b', 22), bar('a', 40), bar('c', 26)]),
+          card('distribute', 'Ein Set, Bilder verteilen', 'Alle Formate bilden ein Set. Jedes Format bekommt automatisch das Bild, das vom Seitenverhältnis und Motiv am besten passt – änderbar unter jeder Kachel.', [bar('a', 30), bar('b', 22), bar('a', 40), bar('c', 26)]),
           card('perImage', 'Ein Set pro Bild', `Jedes Bild ergibt ein komplettes Set mit allen Formaten (${count} Bilder → ${count} Sets).`, [bar('a', 30), bar('a', 22), bar('b', 30), bar('b', 22), bar('c', 30)]),
         ),
         h('p', { class: 'muted small', style: { margin: 0 } }, 'Du kannst das jederzeit oben in der Leiste umstellen.'),
@@ -1788,9 +1910,12 @@ function renderOverview() {
   root.innerHTML = '';
   const imgs = imageIds();
   if (project.mode === 'distribute' && imgs.length > 1) {
-    root.append(h('div', { class: 'ov-hint' }, icon('info'),
-      h('span', { class: 'grow' }, 'Lege pro Format fest, welches Bild verwendet wird: Auswahl unter der Kachel oder Bild aus der linken Leiste auf die Kachel ziehen.'),
-      h('button', { class: 'btn sm', onClick: () => distributeInOrder() }, 'Der Reihe nach verteilen')));
+    const unused = project.sets[0] ? unusedImages(project.sets[0]) : [];
+    root.append(h('div', { class: 'ov-hint' }, icon('magic'),
+      h('span', { class: 'grow' }, 'Die Bilder werden automatisch nach Seitenverhältnis, Motiv und Auflösung auf die Formate verteilt (Passung in % in der Auswahl). Ändern: Auswahl unter der Kachel oder Bild auf die Kachel ziehen – das bleibt dann so.',
+        unused.length ? h('span', { style: { display: 'block', color: 'var(--warn)', marginTop: '2px' } }, `Nicht verwendet, weil es zu keinem Format gut passt: ${unused.map(assetName).join(', ')}.`) : null),
+      h('button', { class: 'btn sm', title: 'Alle Bilder neu verteilen – auch von Hand gewählte Zuordnungen', onClick: () => autoAssignAction() }, icon('magic'), 'Automatisch zuordnen'),
+      h('button', { class: 'btn sm ghost', onClick: () => distributeInOrder() }, 'Der Reihe nach')));
   } else {
     root.append(h('div', { class: 'ov-hint' }, icon('info'), h('span', { class: 'grow' }, 'Kachel anklicken, um ein Format zu bearbeiten. Fertig? Oben rechts auf „Exportieren“.')));
   }
@@ -1840,11 +1965,17 @@ function tileEl(set, f) {
     const rows = [];
     for (let i = 0; i < n; i++) {
       if (i === 0 && project.mode !== 'distribute' && n > 1) continue;
-      const sel = h('select', { class: 'inp', title: n > 1 ? `Bild für Galerie-Feld ${i + 1}` : 'Bild für dieses Format', onChange: (e) => assignImage(set, f, e.target.value, i) },
-        imgs.map((id, k) => h('option', { value: id }, `${n > 1 ? `Feld ${i + 1} – ` : ''}${k + 1}: ${assetName(id)}`)));
+      const sel = h('select', { class: 'inp', title: n > 1 ? `Bild für Galerie-Feld ${i + 1} – Passung in %` : 'Bild für dieses Format – Passung in %', onChange: (e) => assignImage(set, f, e.target.value, i) },
+        imgs.map((id, k) => h('option', { value: id }, `${n > 1 ? `Feld ${i + 1} – ` : ''}${k + 1}: ${assetName(id)} · ${Math.round(imageFit(id, f, i) * 100)} %`)));
       sel.value = ids[i];
       const rec = assetStore.get(ids[i]);
-      rows.push(h('div', { class: 'tile-assign' }, h('span', { class: 'mini', style: { backgroundImage: rec ? `url("${rec.thumb}")` : '' } }), sel));
+      const man = isManual(set, f, i);
+      const modeBtn = project.mode === 'distribute' || i > 0
+        ? h('button', { class: 'ib', style: { width: '24px', height: '24px', flex: 'none', color: man ? 'var(--text2)' : 'var(--accent2)' },
+          title: man ? 'Von Hand gewählt – klicken, um wieder automatisch zuordnen zu lassen' : 'Automatisch zugeordnet (passt am besten)',
+          onClick: () => { if (man) resetAssign(set, f, i); } }, icon(man ? 'lock' : 'magic'))
+        : null;
+      rows.push(h('div', { class: 'tile-assign' }, h('span', { class: 'mini', style: { backgroundImage: rec ? `url("${rec.thumb}")` : '' } }), sel, modeBtn));
     }
     assign = rows.length ? h('div', null, rows) : null;
   }
@@ -1855,7 +1986,7 @@ function tileEl(set, f) {
     for (let i = 0; i < n; i++) { const sr = slotRect(f, i, n); if (fx < sr.x + sr.w) return i; }
     return n - 1;
   };
-  const tile = h('div', { class: 'tile' }, cv, actions, foot, badges.childNodes.length ? badges : null, assign);
+  const tile = h('div', { class: 'tile', style: { width: tileSize(f).w + 'px' } }, cv, actions, foot, badges.childNodes.length ? badges : null, assign);
   tile.addEventListener('dragover', (e) => {
     const t = e.dataTransfer.types;
     if (t.includes('application/x-bsg-asset') || t.includes('Files')) { e.preventDefault(); e.stopPropagation(); tile.classList.add('dropover'); hideDropOverlay(); }
@@ -1882,29 +2013,45 @@ function dropAssetOnArtboard(set, f, id, slot = 0) {
 function assignImage(set, f, id, slot = 0) {
   const ab = set.artboards[f.id];
   if (slot > 0) {
-    if (slotImages(set, f)[slot] === id) return;
-    History.change(() => {
-      set.slotAssign = set.slotAssign || {};
-      const arr = (set.slotAssign[f.id] || []).slice();
-      arr[slot] = id; set.slotAssign[f.id] = arr;
-      syncArtboards(set);
-    });
+    if (slotImages(set, f)[slot] === id && isManual(set, f, slot)) return;
+    History.change(() => { setSlotImage(set, f, slot, id); setManual(set, f, slot, true); syncArtboards(set); });
     return;
   }
-  if (set.assign[f.id] === id && (!ab || !ab.mainRemoved)) return;
-  History.change(() => { set.assign[f.id] = id; if (ab) delete ab.mainRemoved; syncArtboards(set); });
+  if (set.assign[f.id] === id && isManual(set, f, 0) && (!ab || !ab.mainRemoved)) return;
+  History.change(() => { set.assign[f.id] = id; setManual(set, f, 0, true); if (ab) delete ab.mainRemoved; syncArtboards(set); });
 }
 function distributeInOrder() {
   const imgs = imageIds(); const set = project.sets[0];
   if (!set || imgs.length < 2) return;
-  History.change(() => { activeFormats().forEach((f, i) => { set.assign[f.id] = imgs[i % imgs.length]; }); syncArtboards(set); });
+  History.change(() => { activeFormats().forEach((f, i) => { set.assign[f.id] = imgs[i % imgs.length]; setManual(set, f, 0, true); }); syncArtboards(set); });
   toast('Bilder der Reihe nach auf die Formate verteilt.');
+}
+/** Knopf „Automatisch zuordnen“: alle Felder neu verteilen (auch von Hand gewählte). */
+async function autoAssignAction() {
+  const manual = project.sets.some((st) => Object.values(st.manualAssign || {}).some((a) => a && a.some(Boolean)));
+  if (manual && !(await confirmDialog('Alle Bilder neu nach Seitenverhältnis und Motiv verteilen? Von Hand gewählte Zuordnungen werden dabei ersetzt.', 'Neu verteilen'))) return;
+  let n = 0;
+  History.change(() => { for (const st of project.sets) n += autoAssign(st, true).length; });
+  toast(n ? `${n} Zuordnung${n === 1 ? '' : 'en'} geändert.` : 'Die Bilder sind bereits optimal verteilt.');
+}
+/** Feld wieder der Automatik überlassen. */
+function resetAssign(set, f, slot) {
+  History.change(() => {
+    setManual(set, f, slot, false);
+    const ab = set.artboards[f.id], m = ab && mainLayers(ab).find((l) => (l.slot || 0) === slot);
+    if (m) m.auto = true;
+    autoAssign(set);
+    if (set.artboards[f.id]) autoLayout(set, set.artboards[f.id], f);
+  });
 }
 function reautoArtboard(set, f) {
   History.change(() => {
     const ab = set.artboards[f.id]; if (!ab) return;
     delete ab.mainRemoved; delete ab.logoRemoved;
+    if (set.manualAssign) delete set.manualAssign[f.id];
+    for (const m of mainLayers(ab)) m.auto = true;
     syncArtboards(set);
+    autoAssign(set);
     autoLayout(set, set.artboards[f.id], f, true);
   });
   toast(`Automatik für „${f.name}“ neu angewendet.`);
@@ -1914,6 +2061,7 @@ async function reautoSet(set) {
   History.change(() => {
     for (const ab of Object.values(set.artboards)) { delete ab.mainRemoved; delete ab.logoRemoved; }
     syncArtboards(set);
+    autoAssign(set, true);
     for (const f of project.formats) { const ab = set.artboards[f.id]; if (ab) autoLayout(set, ab, f, true); }
   });
 }
@@ -1922,10 +2070,12 @@ function switchMode(mode) {
   History.change(() => {
     project.stash[project.mode] = clone(project.sets);
     const prev = project.sets;
-    if (project.stash[mode]) project.sets = clone(project.stash[mode]);
+    const fresh = !project.stash[mode];
+    if (!fresh) project.sets = clone(project.stash[mode]);
     else project.sets = deriveSets(prev, mode);
     project.mode = mode; project.modeChosen = true;
     ensureStructure();
+    if (fresh) for (const st of project.sets) autoAssign(st);
   });
   if (UI.view === 'editor') UI.show('overview');
   toast(mode === 'perImage' ? 'Ein Set pro Bild.' : 'Ein Set – Bilder werden auf die Formate verteilt.');
@@ -1936,7 +2086,7 @@ function deriveSets(prev, mode) {
   if (mode === 'perImage') {
     const D = prev[0];
     return imgs.map((img, i) => {
-      const s = { id: uid('set'), name: i === 0 ? D.name : 'Set' + (i + 1), imageId: img, assign: {}, slotAssign: {}, syncLogo: D.syncLogo, artboards: {} };
+      const s = { id: uid('set'), name: i === 0 ? D.name : 'Set' + (i + 1), imageId: img, assign: {}, slotAssign: {}, manualAssign: {}, syncLogo: D.syncLogo, artboards: {} };
       for (const f of project.formats) {
         s.assign[f.id] = img;
         if (D.assign[f.id] === img && D.artboards[f.id]) {
@@ -1962,6 +2112,7 @@ async function removeImage(id) {
     project.imageOrder = project.imageOrder.filter((x) => x !== id);
     for (const s of project.sets) for (const ab of Object.values(s.artboards)) ab.layers = ab.layers.filter((l) => l.assetId !== id || l.role === 'main');
     ensureStructure();
+    for (const s of project.sets) autoAssign(s);
   });
 }
 function removeLogo() {
@@ -2102,7 +2253,7 @@ function openFormatsDialog(initial) {
         if (!list.length) { errBox.hidden = false; errBox.textContent = 'Mindestens ein Format wird benötigt.'; return; }
         const norm = normalizeFormats(list);
         templates = norm; saveTemplates();
-        History.change(() => { project.formats = clone(templates); ensureStructure(); });
+        History.change(() => { project.formats = clone(templates); ensureStructure(); for (const st of project.sets) autoAssign(st); });
         m.close(); toast('Formate gespeichert.');
       } }, 'Speichern')],
   });
@@ -2236,6 +2387,7 @@ async function importFiles(fileList, target = 'auto', opts = {}) {
   } finally { busy(false); }
   if (!recs.length && !logoRec) return;
   const before = imageIds().length;
+  let autoChanges = 0;
   let mode = null;
   if (!project.modeChosen && before + recs.length > 1) mode = await askMode(before + recs.length);
   busy(true, 'Formate werden erstellt …');
@@ -2248,18 +2400,20 @@ async function importFiles(fileList, target = 'auto', opts = {}) {
       if (logoRec) { project.assets[logoRec.id] = { id: logoRec.id, role: 'logo', name: logoRec.name, mime: logoRec.mime, w: logoRec.w, h: logoRec.h, focus: null }; project.logoId = logoRec.id; }
       if (mode) { project.mode = mode; project.modeChosen = true; }
       ensureStructure();
+      // Bilder automatisch nach Seitenverhältnis und Motiv verteilen
+      if (recs.length) for (const st of project.sets) autoChanges += autoAssign(st).length;
       if (opts.assignTo && recs.length) {
         const s = setById(opts.assignTo.setId);
         const fm = fmtById(opts.assignTo.formatId), slot = opts.assignTo.slot || 0;
-        if (s && fm && slot > 0) { s.slotAssign = s.slotAssign || {}; const arr = (s.slotAssign[fm.id] || []).slice(); arr[slot] = recs[0].id; s.slotAssign[fm.id] = arr; syncArtboards(s); }
-        else if (s) { s.assign[opts.assignTo.formatId] = recs[0].id; syncArtboards(s); }
+        if (s && fm) { setSlotImage(s, fm, slot, recs[0].id); setManual(s, fm, slot, true); syncArtboards(s); }
       }
     });
   } finally { busy(false); }
   const parts = [];
   if (recs.length) parts.push(`${recs.length} Bild${recs.length > 1 ? 'er' : ''}`);
   if (logoRec) parts.push('Logo');
-  toast(`${parts.join(' und ')} geladen – ${project.sets.length * activeFormats().length} Formate erstellt.`);
+  toast(`${parts.join(' und ')} geladen – ${project.sets.length * activeFormats().length} Formate erstellt.`
+    + (project.mode === 'distribute' && imageIds().length > 1 ? ' Bilder nach Seitenverhältnis und Motiv verteilt.' : ''), '', 4500);
 }
 
 /* ---------- Drag & Drop von Dateien ---------- */
@@ -2962,8 +3116,8 @@ function replaceAssetOf(L, id) {
   History.change(() => {
     if (L.role === 'main') {
       const sl = L.slot || 0;
-      if (sl > 0) { set.slotAssign = set.slotAssign || {}; const arr = (set.slotAssign[f.id] || []).slice(); arr[sl] = id; set.slotAssign[f.id] = arr; }
-      else set.assign[f.id] = id;
+      setSlotImage(set, f, sl, id);
+      setManual(set, f, sl, true);
     }
     replaceLayerAsset(L, id);
     if (L.role === 'main' && L.auto) autoLayout(set, ab, f);
@@ -3339,9 +3493,11 @@ function artboardProps(box) {
     const n = galleryCount(f), ids = slotImages(set, f);
     const rows = [];
     for (let i = 0; i < n; i++) {
-      const sel = h('select', { class: 'inp grow', onChange: (e) => assignImage(set, f, e.target.value, i) }, imgs.map((id, k) => h('option', { value: id }, `${k + 1}: ${assetName(id)}`)));
+      const sel = h('select', { class: 'inp grow', title: 'Passung in %', onChange: (e) => assignImage(set, f, e.target.value, i) }, imgs.map((id, k) => h('option', { value: id }, `${k + 1}: ${assetName(id)} · ${Math.round(imageFit(id, f, i) * 100)} %`)));
       sel.value = ids[i];
-      rows.push(h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, n > 1 ? `Feld ${i + 1}` : 'Bild'), sel));
+      const man = isManual(set, f, i);
+      rows.push(h('div', { class: 'prop-line' }, h('span', { class: 'lbl' }, n > 1 ? `Feld ${i + 1}` : 'Bild'), sel,
+        project.mode === 'distribute' || i > 0 ? h('button', { class: 'ib', style: { color: man ? 'var(--text2)' : 'var(--accent2)' }, title: man ? 'Von Hand gewählt – klicken, um wieder automatisch zuordnen zu lassen' : 'Automatisch zugeordnet', onClick: () => { if (man) resetAssign(set, f, i); } }, icon(man ? 'lock' : 'magic')) : null));
     }
     box.append(sec(n > 1 ? `Galerie (${n} Bilder)` : 'Bild', rows,
       h('div', { class: 'muted small' }, n > 1 ? 'Bild aus der linken Leiste auf ein Feld ziehen tauscht es aus. Abstand und Farbe zwischen den Bildern unter „Einstellungen“.' : 'Tipp: Bild aus der linken Leiste auf die Fläche ziehen tauscht es aus.')));

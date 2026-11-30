@@ -20,6 +20,16 @@ Browser-Tool, das den Photoshop-Workflow für Angebotsbilder ersetzt: Bilder und
 
 ## Was die Automatik macht
 
+- **Bildzuordnung:** Jedes Format und jedes Galerie-Feld bekommt automatisch das Bild, das am besten passt. Bewertet werden:
+  - ob das Motiv im Ausschnitt bleibt, nichts zerschnitten wird und das Logo frei bleibt,
+  - wie viel vom Bild durch das Seitenverhältnis verloren geht,
+  - ob hochskaliert werden müsste.
+
+  Die Passung steht in Prozent in der Auswahl unter jeder Kachel. Weitere Bilder kommen dorthin, wo sie fast genauso gut passen, bevorzugt in hintere Formate wie „Zusatzbild“; Bilder, die nirgends passen, werden nicht hineingezwungen (Hinweis über den Kacheln).
+  - **Von Hand Gewähltes bleibt:** Was du per Auswahl oder Ziehen zuordnest oder zuschneidest, ist mit einem Schloss markiert und bleibt beim Hinzufügen weiterer Bilder unverändert. Ein Klick auf das Schloss gibt das Feld an die Automatik zurück.
+  - **Neu verteilen:** „Automatisch zuordnen“ verteilt alles neu.
+  - **Im Modus „Ein Set pro Bild“** gilt die Zuordnung für die zusätzlichen Galerie-Felder.
+
 - **Bildausschnitt:** Das Bild füllt das Format. Der Ausschnitt folgt dem Motiv. Dafür werden Kontrast, Kanten, Hautton und, falls im Browser verfügbar, Gesichter ausgewertet.
   - Köpfe werden nicht abgeschnitten, und das Logo verdeckt das Motiv nicht.
   - Pro Bild lässt sich ein **Fokuspunkt** setzen: Doppelklick auf das Bild links oder „Fokuspunkt …“ im Editor.
