@@ -161,6 +161,7 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
 .tile-actions .ib{background:rgba(255,255,255,.95);box-shadow:0 1px 2px rgba(0,0,0,.2)}
 .tile-empty{display:grid;place-items:center;color:var(--text3);font-size:12px;text-align:center;padding:10px}
 
+.logo-link{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
 /* ---------- Mehrere Sets ---------- */
 .asset-group{border-radius:8px;padding:6px;margin:0 -6px 8px}
 .asset-group.over{background:var(--accentWeak);outline:2px dashed var(--accent)}
@@ -453,6 +454,8 @@ const ICONS = {
   swap: '<path d="M2.5 5.5h10L10 3M13.5 10.5h-10L6 13"/>',
   magic: '<path d="M2.5 13.5l7-7M9.5 1.5v2M9.5 8.5v-.01M13.5 5.5h-2M7.5 5.5h-1M12.3 2.7l-1.2 1.2M12.3 8.3l-1.2-1.2"/>',
   link: '<path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L5.5 8"/>',
+  ratio: '<rect x="2" y="3.5" width="12" height="9" rx="1"/><path d="M5 9.5L11 6.5M8.5 6.5H11v2.5"/>',
+  unlink: '<path d="M7 4.5l1.2-1.2a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L5.5 8M2 2l2.2 2.2M14 14l-2.2-2.2M6 1.5v1.8M1.5 6h1.8M10 14.5v-1.8M14.5 10h-1.8"/>',
   pipette: '<path d="M10.5 2.5l3 3-1.5 1.5-3-3zM9.2 4.2l2.6 2.6-6.3 6.3H2.9v-2.6z"/>',
   target: '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.4"/><path d="M8 .8v2.4M8 12.8v2.4M.8 8h2.4M12.8 8h2.4"/>',
   folder: '<path d="M1.5 3.5V13h13V5.5H7.5L6 3.5z"/>',
@@ -3340,6 +3343,13 @@ function renderEditorBar() {
     h('button', { class: 'ib', title: 'Vorheriges Format (Bild ↑)', disabled: idx <= 0, onClick: () => Editor.gotoFormat(-1) }, icon('left')),
     h('span', { class: 'crumb' }, `${f.nr} · ${f.name}`, h('span', { class: 'muted' }, `${f.width} × ${f.height}`)),
     h('button', { class: 'ib', title: 'Nächstes Format (Bild ↓)', disabled: idx >= fm.length - 1, onClick: () => Editor.gotoFormat(1) }, icon('right')),
+    ...[(() => {
+      const ab = set.artboards[f.id];
+      if (typeof isLogoLinked !== 'function' || !f.hasLogo || !ab || !ab.layers.some((l) => l.role === 'logo') || !logoArtboards(set, ab).length) return null;
+      const linked = isLogoLinked(set, ab);
+      return h('button', { class: 'btn sm' + (linked ? ' on' : ' ghost'), title: linked ? 'Logo verknüpft: Änderungen gehen auch an die anderen verknüpften Logo-Formate. Klicken zum Lösen.' : 'Logo eigenständig: Änderungen gelten nur für dieses Format. Klicken zum Verknüpfen.', onClick: () => toggleLogoLink(set, f, ab) },
+        icon(linked ? 'link' : 'unlink'), linked ? 'Logo verknüpft' : 'Logo eigenständig');
+    })()].filter(Boolean),
     ...warns.map((w) => h('span', { class: 'badge warn', title: w.text }, icon('warn'), w.kind === 'upscale' ? `${Math.round(w.factor * 100)} % hochskaliert` : w.kind === 'gap' ? 'Lücke im Bild' : w.kind === 'nologo' ? 'Logo fehlt' : 'leer')),
     h('div', { class: 'spacer' }),
     h('button', { class: 'ib', title: 'Verkleinern (Strg + −)', onClick: () => Editor.zoomAt(0.8, Editor.cw / 2, Editor.ch / 2) }, icon('minus')),
@@ -3366,7 +3376,9 @@ function renderEditorLeft(root) {
   const fl = h('div', { class: 'fmt-list' }, activeFormats().map((f) => {
     const w = artboardWarnings(set, f);
     return h('div', { class: 'fmt-item' + (f.id === UI.formatId ? ' on' : ''), title: `${f.width} × ${f.height}`, onClick: () => Editor.open(set.id, f.id) },
-      miniThumb(set, f), h('span', { class: 'fi-name' }, `${f.nr} ${f.name}`), w.length ? h('span', { class: 'l-warn', title: w.map((x) => x.text).join('\n') }, icon('warn')) : null);
+      miniThumb(set, f), h('span', { class: 'fi-name' }, `${f.nr} ${f.name}`),
+      f.hasLogo && set.artboards[f.id] && typeof isLogoLinked === 'function' ? h('span', { class: 'l-ic', style: { color: isLogoLinked(set, set.artboards[f.id]) ? 'var(--accent2)' : 'var(--text3)' }, title: isLogoLinked(set, set.artboards[f.id]) ? 'Logo verknüpft' : 'Logo eigenständig' }, icon(isLogoLinked(set, set.artboards[f.id]) ? 'link' : 'unlink')) : null,
+      w.length ? h('span', { class: 'l-warn', title: w.map((x) => x.text).join('\n') }, icon('warn')) : null);
   }));
   root.append(h('div', { class: 'panel-sec scroll', style: { maxHeight: '34%' } }, h('div', { class: 'sec-head' }, h('h3', null, 'Formate'), h('span', { class: 'muted small' }, set.name)), fl));
   const addBtn = h('button', { class: 'ib', title: 'Ebene hinzufügen', onClick: (e) => openAddLayerMenu(e.currentTarget) }, icon('plus'));
@@ -3499,7 +3511,7 @@ function renderProps(root) {
     L.locked ? h('div', { class: 'note' }, icon('lock'), h('span', null, 'Gesperrt – in der Ebenenliste entsperren.')) : null));
   // Position & Größe
   const geo = h('div', { class: 'panel-sec' }, h('div', { class: 'sec-head' }, h('h3', null, 'Position & Größe'),
-    h('button', { class: 'ib' + (L.lockAspect ? ' on' : ''), title: L.lockAspect ? 'Seitenverhältnis gesperrt (Shift kehrt um)' : 'Seitenverhältnis frei (Shift = proportional)', onClick: () => Editor.change(() => { L.lockAspect = !L.lockAspect; return null; }) }, icon('link'))),
+    h('button', { class: 'ib' + (L.lockAspect ? ' on' : ''), title: L.lockAspect ? 'Seitenverhältnis gesperrt (Shift kehrt um)' : 'Seitenverhältnis frei (Shift = proportional)', onClick: () => Editor.change(() => { L.lockAspect = !L.lockAspect; return null; }) }, icon('ratio'))),
   h('div', { class: 'prop-row' },
     numField('X', () => L.x, (v) => moveLayer(L, clone(L), v - L.x, 0), { key: 'x', layer: L }),
     numField('Y', () => L.y, (v) => moveLayer(L, clone(L), 0, v - L.y), { key: 'y', layer: L })),
@@ -3551,7 +3563,7 @@ function imageProps(L) {
       h('button', { class: 'btn sm', title: 'Bild füllt den Rahmen (zentriert)', onClick: () => Editor.change(() => { const r = assetStore.get(L.assetId); const sc = Math.max(L.w / r.w, L.h / r.h); L.content = { x: (L.w - r.w * sc) / 2, y: (L.h - r.h * sc) / 2, w: r.w * sc, h: r.h * sc }; return L; }) }, icon('fit'), 'Füllen'),
       L.type === 'image' && rec && typeof openFocusDialog === 'function' ? h('button', { class: 'btn sm', title: 'Festlegen, was in allen Formaten sichtbar bleiben soll', onClick: () => openFocusDialog(L.assetId) }, icon('target'), 'Fokuspunkt …') : null,
       L.role === 'main' || L.role === 'logo' ? h('button', { class: 'btn sm', title: 'Position und Ausschnitt wieder automatisch bestimmen', onClick: () => { History.change(() => { L.auto = true; autoLayout(set, ab, f); if (L.role === 'logo' && typeof syncLogoFrom === 'function') syncLogoFrom(set, f, ab); }); toast('Automatik angewendet.'); } }, icon('magic'), 'Automatisch') : null),
-    L.role === 'logo' && f.hasLogo && typeof syncLogoSwitch === 'function' ? syncLogoSwitch(set) : null);
+    L.role === 'logo' && typeof logoLinkControls === 'function' ? logoLinkControls(set, f, ab) : null);
   return s;
 }
 /** Farbüberlagerung je Logo-Ebene (z. B. Logo weiß oder schwarz einfärben). */
@@ -3612,7 +3624,7 @@ function gradientProps(L) {
       h('button', { class: 'btn sm', title: 'Start- und Endpunkt tauschen', onClick: () => Editor.change(() => { L.stops = [L.stops[1], L.stops[0]]; return L; }) }, icon('swap'), 'Umkehren'),
       L.role === 'logoGradient' ? h('button', { class: 'btn sm', title: 'Verlauf wieder automatisch hinter dem Logo ausrichten', onClick: () => { History.change(() => { L.auto = true; placeGradient(L, Editor.fmt, Editor.ab); L.visible = true; L.auto = false; if (typeof syncLogoFrom === 'function') syncLogoFrom(Editor.set, Editor.fmt, Editor.ab); }); } }, icon('magic'), 'Am Logo ausrichten') : null),
     h('div', { class: 'muted small', style: { marginTop: '8px' } }, Editor.drawGradientUI ? 'Punkte direkt auf der Arbeitsfläche ziehen (Shift: 45°-Schritte). Pipette nimmt eine Farbe aus dem Bild auf.' : ''),
-    L.role === 'logoGradient' && Editor.fmt.hasLogo && typeof syncLogoSwitch === 'function' ? syncLogoSwitch(Editor.set) : null);
+    L.role === 'logoGradient' && typeof logoLinkControls === 'function' ? logoLinkControls(Editor.set, Editor.fmt, Editor.ab) : null);
 }
 function textProps(L) {
   const ta = h('textarea', { class: 'inp', id: 'propText', rows: 3, style: { width: '100%' }, value: L.text });
@@ -3657,7 +3669,7 @@ function artboardProps(box) {
       items.push(h('div', { class: 'note ' + (rd.need ? 'info' : ''), style: { marginBottom: '8px' } }, icon(rd.need ? 'gradient' : 'check'),
         h('span', null, rd.need ? `Hintergrund hinter dem Logo ist ${rd.busy * 100 > settings.readability.maxBusy ? 'unruhig' : 'kontrastarm'} (Kontrast ${String(rd.contrast).replace('.', ',')} : 1) – Verlauf wurde automatisch gesetzt.` : `Logo gut lesbar (Kontrast ${String(rd.contrast).replace('.', ',')} : 1) – kein Verlauf nötig.`)));
     }
-    if (typeof syncLogoSwitch === 'function') items.push(syncLogoSwitch(set));
+    if (typeof logoLinkControls === 'function') items.push(logoLinkControls(set, f, ab));
     box.append(sec('Logo', items));
   }
   const warns = artboardWarnings(set, f);
@@ -4024,34 +4036,87 @@ function measureLines(a, b) {
 }
 
 /* ======================= 12c  Logo-Änderungen übertragen ======================= */
-/** Überträgt Logo (Position, Größe, Abstand) und Logo-Verlauf auf alle anderen
-    Logo-Formate des Sets. Abstände werden über den nächstgelegenen Anker (links/
-    mittig/rechts bzw. oben/mittig/unten) übertragen, Größen relativ zur Formatbreite. */
-function syncLogoFrom(set, f, ab) {
-  if (!set || !set.syncLogo || !f.hasLogo) return 0;
+/** Ist das Logo dieses Formats mit den anderen Logo-Formaten verknüpft? Standard: ja.
+    (Ältere Projekte: Schalter je Set „syncLogo“.) */
+function isLogoLinked(set, ab) {
+  if (ab && ab.logoLinked !== undefined) return !!ab.logoLinked;
+  return !set || set.syncLogo !== false;
+}
+/** Logo und Logo-Verlauf von Format f (Artboard ab) auf Format g (Artboard tb) übertragen.
+    Abstände über den nächstgelegenen Anker (links/mittig/rechts bzw. oben/mittig/unten),
+    Größen relativ zur Formatbreite. */
+function transferLogo(f, ab, g, tb) {
   const src = ab.layers.find((l) => l.role === 'logo');
-  if (!src) return 0;
+  const dst = tb.layers.find((l) => l.role === 'logo');
+  if (!src || !dst) return false;
   const sg = ab.layers.find((l) => l.role === 'logoGradient');
+  mapLogoLayer(src, f, dst, g);
+  let dg = tb.layers.find((l) => l.role === 'logoGradient');
+  if (sg) {
+    if (!dg) { dg = newGradientLayer(g, 'logoGradient'); tb.layers.splice(tb.layers.indexOf(dst), 0, dg); }
+    mapGradientLayer(sg, src, f, dg, dst, g, tb);
+  } else if (dg) tb.layers = tb.layers.filter((l) => l !== dg);
+  // Hintergrund im Zielformat kann anders sein → Lesbarkeit neu bewerten (nur Info)
+  const rd = analyzeReadability(tb, dst, null);
+  tb.info = tb.info || {};
+  if (rd) tb.info.readability = Object.assign({}, tb.info.readability || {}, { contrast: round2(rd.contrast), busy: round2(rd.busy), applicable: rd.applicable });
+  return true;
+}
+/** Nach einer Änderung: auf alle verknüpften Logo-Formate des Sets übertragen. */
+function syncLogoFrom(set, f, ab) {
+  if (!set || !f.hasLogo || !isLogoLinked(set, ab)) return 0;
   let n = 0;
   for (const g of project.formats) {
     if (g.id === f.id || !g.hasLogo) continue;
     const tb = set.artboards[g.id];
-    if (!tb) continue;
-    const dst = tb.layers.find((l) => l.role === 'logo');
-    if (!dst) continue;
-    mapLogoLayer(src, f, dst, g);
-    let dg = tb.layers.find((l) => l.role === 'logoGradient');
-    if (sg) {
-      if (!dg) { dg = newGradientLayer(g, 'logoGradient'); tb.layers.splice(tb.layers.indexOf(dst), 0, dg); }
-      mapGradientLayer(sg, src, f, dg, dst, g, tb);
-    } else if (dg) tb.layers = tb.layers.filter((l) => l !== dg);
-    // Hintergrund im Zielformat kann anders sein → Lesbarkeit neu bewerten (nur Info)
-    const rd = analyzeReadability(tb, dst, null);
-    tb.info = tb.info || {};
-    if (rd) tb.info.readability = Object.assign({}, tb.info.readability || {}, { contrast: round2(rd.contrast), busy: round2(rd.busy), applicable: rd.applicable });
-    n++;
+    if (!tb || !isLogoLinked(set, tb)) continue;
+    if (transferLogo(f, ab, g, tb)) n++;
   }
   return n;
+}
+/** Logo-Formate (mit Logo-Ebene) eines Sets, außer dem angegebenen Artboard. */
+function logoArtboards(set, exceptAb) {
+  return project.formats.filter((g) => g.hasLogo && set.artboards[g.id] && set.artboards[g.id] !== exceptAb && set.artboards[g.id].layers.some((l) => l.role === 'logo'))
+    .map((g) => ({ g, tb: set.artboards[g.id] }));
+}
+function toggleLogoLink(set, f, ab) {
+  const on = !isLogoLinked(set, ab);
+  History.change(() => { ab.logoLinked = on; });
+  toast(on ? `${f.name}: Logo verknüpft – die nächste Änderung wird auf die verknüpften Logo-Formate übertragen. Sofort angleichen: „Auf alle anwenden“.`
+    : `${f.name}: Logo eigenständig – Änderungen gelten nur noch für dieses Format.`, '', 5000);
+}
+/** „Auf alle anwenden“: Logo und Verlauf dieses Formats jetzt auf alle Logo-Formate übertragen
+    (dieses Set oder alle Sets) und alle verknüpfen. */
+function applyLogoToAll(set, f, ab, allSets) {
+  let n = 0;
+  History.change(() => {
+    ab.logoLinked = true;
+    for (const s of allSets ? project.sets.filter(setHasImages) : [set]) {
+      for (const { g, tb } of logoArtboards(s, ab)) { tb.logoLinked = true; if (transferLogo(f, ab, g, tb)) n++; }
+    }
+  });
+  toast(n ? `Logo von ${f.name} auf ${n} Logo-Format${n === 1 ? '' : 'e'}${allSets ? ' aller Sets' : ''} übertragen und verknüpft.` : 'Keine weiteren Logo-Formate vorhanden.');
+}
+/** Bedienelemente: Verknüpfung an/aus und „Auf alle anwenden“. */
+function logoLinkControls(set, f, ab) {
+  if (!set || !f || !ab || !f.hasLogo || !ab.layers.some((l) => l.role === 'logo')) return null;
+  const others = logoArtboards(set, ab);
+  const otherSets = project.sets.filter((s) => s !== set && setHasImages(s) && logoArtboards(s, null).length);
+  if (!others.length && !otherSets.length) return null;
+  const linked = isLogoLinked(set, ab);
+  const linkedOthers = others.filter((o) => isLogoLinked(set, o.tb)).map((o) => o.g.name);
+  return h('div', { class: 'logo-link' },
+    others.length ? h('button', { class: 'btn sm' + (linked ? ' on' : ''), title: linked ? 'Verknüpft: Änderungen an Logo und Logo-Verlauf gehen auch an die anderen verknüpften Logo-Formate. Klicken zum Lösen.' : 'Eigenständig: Änderungen gelten nur für dieses Format. Klicken zum Verknüpfen.', onClick: () => toggleLogoLink(set, f, ab) },
+      icon(linked ? 'link' : 'unlink'), linked ? 'Verknüpft' : 'Eigenständig') : null,
+    h('button', { class: 'btn sm', title: 'Logo und Verlauf dieses Formats jetzt auf alle Logo-Formate übertragen und verknüpfen', onClick: (e) => {
+      if (otherSets.length) openMenu(e.currentTarget, [
+        { label: `Logo-Formate von ${set.name}`, icon: 'logo', action: () => applyLogoToAll(set, f, ab, false) },
+        { label: `Logo-Formate aller Sets (${otherSets.length + 1})`, icon: 'layers', action: () => applyLogoToAll(set, f, ab, true) }]);
+      else applyLogoToAll(set, f, ab, false);
+    } }, icon('copy'), 'Auf alle anwenden', otherSets.length ? icon('down') : null),
+    others.length ? h('div', { class: 'muted small', style: { width: '100%' } }, linked
+      ? (linkedOthers.length ? `Änderungen gehen auch an: ${linkedOthers.join(', ')}` : 'Kein anderes Logo-Format ist verknüpft.')
+      : 'Änderungen an Logo und Verlauf gelten nur für dieses Format.') : null);
 }
 function mapLogoLayer(src, f, dst, g) {
   dst.assetId = src.assetId;
@@ -4083,13 +4148,6 @@ function mapGradientLayer(sg, srcLogo, f, dg, dstLogo, g, tb) {
   if (full) { dg.x = 0; dg.y = 0; dg.w = g.width; dg.h = g.height; }
   else { const a = map({ x: sg.x, y: sg.y }); dg.x = a.x; dg.y = a.y; dg.w = sg.w * s; dg.h = sg.h * s; }
   dg.auto = false;
-}
-function syncLogoSwitch(set) {
-  const others = project.formats.filter((g) => g.hasLogo && g.id !== UI.formatId && set.artboards[g.id]).map((g) => g.name);
-  if (!others.length) return null;
-  return h('label', { class: 'switch', style: { marginTop: '8px' }, title: 'Formate ohne Logo bleiben unberührt' },
-    h('input', { type: 'checkbox', checked: set.syncLogo, onChange: (e) => { History.change(() => { set.syncLogo = e.target.checked; if (set.syncLogo) syncLogoFrom(set, Editor.fmt, Editor.ab); }); toast(set.syncLogo ? `Logo-Änderungen werden auf ${others.join(', ')} übertragen.` : 'Übertragen ausgeschaltet.'); } }),
-    h('i'), h('span', { class: 'small' }, `Auf alle Logo-Formate übertragen (${others.join(', ')})`));
 }
 
 /* ======================= 15  Einstellungen ======================= */

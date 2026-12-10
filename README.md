@@ -79,7 +79,10 @@ Alle Grenzwerte stehen unter **Einstellungen**. Standardwerte:
 | Rückgängig | **Strg + Z** / **Strg + Shift + Z** |
 | Format wechseln | **Bild ↑ / Bild ↓** |
 
-Der Schalter **„Auf alle Logo-Formate übertragen“** übernimmt Änderungen an Logo und Logo-Verlauf in alle Logo-Formate des Sets. Formate ohne Logo bleiben unberührt.
+**Logo-Verknüpfung:**
+- **Verknüpft:** Änderungen an Logo und Logo-Verlauf (Position, Größe, Abstand) gehen an alle verknüpften Logo-Formate des Sets. Formate ohne Logo bleiben unberührt.
+- **Umschalten:** je Format mit dem Knopf **„Logo verknüpft“ / „Logo eigenständig“** in der Leiste über der Arbeitsfläche, in den Logo-Eigenschaften oder in den Format-Eigenschaften. Ein eigenständiges Format behält seine Einstellungen; in der Formatliste links zeigt ein Kettensymbol den Zustand.
+- **„Auf alle anwenden“** überträgt Logo und Verlauf des aktuellen Formats sofort auf alle Logo-Formate und verknüpft sie, bei mehreren Sets wahlweise auch über alle Sets.
 
 Alle angezeigten Pixelwerte beziehen sich auf das exportierte Bild, unabhängig vom Zoom.
 
