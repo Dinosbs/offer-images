@@ -4519,9 +4519,10 @@ function initExtras() {
 
 /* ======================= 21  Ins Backend laden (Bildtausch-Dienst) ======================= */
 /* Steuert das Python-Skript offer_bildtausch.py, das im Hintergrund als Dienst läuft
-   (python offer_bildtausch.py --server). Python öffnet das Backend in einem eigenen
-   Chrome-Fenster, lädt die Bilder hoch und prüft das Ergebnis. Dieses Fenster zeigt
-   dieselben Einstellungen wie das Skript sowie Fortschritt, Protokoll und Ergebnisse. */
+   (python offer_bildtausch.py --server). Python lädt die Bilder direkt über die API des
+   Backends hoch, speichert die Offers und prüft das Ergebnis – ohne Browser. Dieses Fenster
+   zeigt dieselben Einstellungen wie das Skript sowie Anmeldung, Fortschritt, Protokoll und
+   Ergebnisse. E-Mail und Passwort gehen nur an den lokalen Dienst, der sie verschlüsselt ablegt. */
 const BRIDGE_URL = 'http://127.0.0.1:47815';
 const BRIDGE_START_LINK = 'bsg-bildtausch:start';
 const KEY_BACKEND = 'bsg.backend.v1';
@@ -4529,7 +4530,7 @@ const BT = {
   online: false, info: null, since: 0, events: [], results: [], busy: false, job: null,
   status: { text: '', level: 'info' }, progress: { value: 0, max: 0 }, summary: null,
   pollT: 0, ui: null, sending: false, sendInfo: '', dry: false, setId: null,
-  manual: {}, folderFiles: null, folderName: '',
+  manual: {}, folderFiles: null, folderName: '', showLogin: false, loginUser: null, loginPass: '',
   prefs: Object.assign({ fields: {}, source: 'set', allSets: false, ids: '' }, LS.get(KEY_BACKEND) || {}),
 };
 const btSavePrefs = () => LS.set(KEY_BACKEND, BT.prefs);
@@ -4559,7 +4560,17 @@ function btApply(s) {
   if (s.status) BT.status = s.status;
   if (s.progress) BT.progress = s.progress;
   if ('summary' in s) BT.summary = s.summary;
+  let changed = false;
+  if (s.login && BT.info) {
+    changed = JSON.stringify(BT.info.login) !== JSON.stringify(s.login);
+    BT.info.login = s.login;
+    if (changed && s.login.ok) BT.showLogin = false;
+    if (changed) BT.loginFocused = false;
+  }
+  return changed;
 }
+const btIsApi = () => !!(BT.info && BT.info.mode === 'api');
+const btLogin = () => (BT.info && BT.info.login) || {};
 /** Verbindung prüfen. Beim (Wieder-)Verbinden wird das Protokoll vollständig neu geholt. */
 async function btCheck() {
   const was = BT.online;
@@ -4577,10 +4588,11 @@ async function btPoll() {
   clearTimeout(BT.pollT);
   if (!BT.online) return;
   const wasBusy = BT.busy;
+  let loginChanged = false;
   try {
     const r = await btFetch('/api/events?since=' + BT.since, {}, 5000);
     for (const e of r.events) btEvent(e);
-    BT.since = r.next; btApply(r);
+    BT.since = r.next; loginChanged = btApply(r);
   } catch (e) {
     BT.online = false;
     if (BT.ui) btRender();
@@ -4589,7 +4601,7 @@ async function btPoll() {
   }
   if (wasBusy && !BT.busy) btFinished();
   // Laufzustand gewechselt: Eingaben (Häkchen, IDs, Datei …) wieder frei- bzw. sperren
-  if (BT.ui) { if (wasBusy !== BT.busy) btRender(); else btRenderLive(); }
+  if (BT.ui) { if (wasBusy !== BT.busy || loginChanged) btRender(); else btRenderLive(); }
   renderBackendButton();
   if (BT.ui || BT.busy) BT.pollT = setTimeout(btPoll, BT.ui ? 500 : 2000);
 }
@@ -4661,6 +4673,7 @@ function btReadFolder(files) {
 /* ---------- Dialog ---------- */
 function openBackendDialog(setId) {
   if (BT.ui) return;
+  BT.loginFocused = false;
   BT.setId = setId || (UI.view === 'editor' ? UI.setId : (BT.setId && setById(BT.setId) ? BT.setId : (btSets()[0] || {}).id));
   if (!btSets().length && BT.prefs.source === 'set') BT.prefs.source = 'folder';
   const ui = { conn: h('div'), src: h('div', { class: 'bt-sec' }), fields: h('div', { class: 'bt-sec' }), ids: h('div', { class: 'bt-sec' }),
@@ -4671,8 +4684,8 @@ function openBackendDialog(setId) {
   const m = modal({
     title: 'Ins Backend laden', wide: true, body,
     foot: [
-      h('button', { class: 'btn ghost sm', title: 'Protokoll und Fehler-Screenshots im Explorer öffnen', onClick: () => btAction(() => btPost('/api/open', { which: 'app' })) }, icon('folder'), 'Protokoll & Screenshots'),
-      h('button', { class: 'btn ghost sm', id: 'btShutdown', title: 'Den Python-Dienst beenden (schließt auch das Chrome-Fenster des Tools)', onClick: () => btShutdown() }, 'Dienst beenden'),
+      h('button', { class: 'btn ghost sm', title: 'Protokoll und Sicherungen (Stand der Offers vor dem Speichern) im Explorer öffnen', onClick: () => btAction(() => btPost('/api/open', { which: 'app' })) }, icon('folder'), 'Protokoll & Sicherungen'),
+      h('button', { class: 'btn ghost sm', id: 'btShutdown', title: 'Den Python-Dienst beenden', onClick: () => btShutdown() }, 'Dienst beenden'),
       h('div', { class: 'spacer' }),
       h('span', { class: 'muted small' }, 'Ein laufender Vorgang geht beim Schließen weiter.'),
       h('button', { class: 'btn', onClick: () => m.close() }, 'Schließen'),
@@ -4693,14 +4706,16 @@ function btRender() {
   ui.conn.innerHTML = '';
   if (BT.online) {
     const i = BT.info || {};
+    const lg = btLogin();
     ui.conn.append(h('div', { class: 'bt-conn' }, h('span', { class: 'bt-dot ' + (BT.busy ? 'busy' : 'on') }),
-      h('span', { class: 'grow' }, h('b', null, 'Bildtausch-Dienst verbunden'), ` · Backend ${i.host || ''} · Version ${i.version || ''}`),
-      h('span', { class: 'muted' }, 'Hochladen im eigenen Chrome-Fenster des Tools – beim ersten Mal dort einloggen.')));
-    if (i.chrome && !i.chrome.found) {
-      const inp = h('input', { class: 'inp grow', placeholder: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', value: i.chrome.custom || '' });
+      h('span', { class: 'grow' }, h('b', null, 'Bildtausch-Dienst verbunden'), ` · ${i.host || ''} · Version ${i.version || ''}`),
+      btIsApi() && lg.stored ? h('span', { style: { color: lg.ok === false ? 'var(--danger)' : 'var(--ok)' } }, `${lg.ok === false ? '✗' : '✓'} Anmeldung als ${lg.user}`) : null,
+      btIsApi() && lg.stored && !BT.showLogin ? h('button', { class: 'btn sm ghost', disabled: BT.busy || BT.sending, title: 'Andere E-Mail oder neues Passwort hinterlegen', onClick: () => { BT.showLogin = true; BT.loginFocused = false; btRender(); } }, 'Zugang ändern') : null));
+    if (!btIsApi()) {
       ui.conn.append(h('div', { class: 'note warn', style: { marginBottom: '10px', alignItems: 'center' } }, icon('warn'),
-        h('span', null, 'Google Chrome wurde nicht gefunden. Pfad zu chrome.exe:'), inp,
-        h('button', { class: 'btn sm', onClick: () => btAction(() => btPost('/api/chrome', { path: inp.value }), 'Chrome-Pfad gespeichert.').then(() => btCheck()) }, 'Speichern')));
+        h('span', { class: 'grow' }, h('b', null, 'Es läuft noch die alte Version des Dienstes (mit Chrome). '), 'Bitte „Dienst beenden“ unten links klicken und danach „Dienst starten“ bzw. „Banner-Tool starten.bat“.')));
+    } else if (!lg.stored || lg.ok === false || BT.showLogin) {
+      ui.conn.append(btLoginForm(lg));
     }
   } else {
     ui.conn.append(h('div', { class: 'note warn', style: { marginBottom: '12px', alignItems: 'center' } }, icon('warn'),
@@ -4781,12 +4796,40 @@ function btRender() {
   // 4 · Steuerung
   ui.ctrl.innerHTML = '';
   ui.ctrl.append(
-    h('button', { class: 'btn primary', id: 'btStart', disabled: !BT.online || BT.busy || BT.sending, onClick: () => btStart() }, '▶  Start'),
+    h('button', { class: 'btn primary', id: 'btStart', disabled: !btCanStart(), onClick: () => btStart() }, '▶  Start'),
     h('button', { class: 'btn', id: 'btStop', disabled: !BT.busy || BT.job !== 'run', onClick: () => btAction(() => btPost('/api/stop')) }, '■  Stopp'),
     h('label', { class: 'chk', style: { marginLeft: '8px' } }, h('input', { type: 'checkbox', checked: BT.dry, disabled: BT.busy || BT.sending, onChange: (e) => { BT.dry = e.target.checked; } }), 'Nur prüfen (Testlauf, speichert nichts)'),
     h('div', { class: 'spacer' }),
-    h('button', { class: 'btn', id: 'btLogin', disabled: !BT.online || BT.busy || BT.sending, title: 'Öffnet das Chrome-Fenster des Tools und prüft, ob du im Backend eingeloggt bist', onClick: () => { const ids = btGroups(true).flatMap((g) => g.ids); btAction(() => btPost('/api/login', { first_id: ids[0] || '' })); } }, 'Chrome öffnen / Login prüfen'));
+    h('button', { class: 'btn', id: 'btLogin', disabled: !btCanStart(), title: 'Meldet sich mit den gespeicherten Zugangsdaten am Backend an und liest das erste Offer', onClick: () => { const ids = btGroups(true).flatMap((g) => g.ids); btAction(() => btPost('/api/login', { first_id: ids[0] || '' })); } }, 'Anmeldung prüfen'));
   btRenderLive();
+}
+const btCanStart = () => BT.online && btIsApi() && !!btLogin().stored && !BT.busy && !BT.sending;
+/** Anmeldung am Backend: E-Mail und Passwort gehen nur an den lokalen Dienst (127.0.0.1),
+    der sie prüft und verschlüsselt ablegt. Im Browser wird nichts gespeichert. */
+function btLoginForm(lg) {
+  if (BT.loginUser === null) BT.loginUser = lg.user || '';
+  const user = h('input', { class: 'inp', type: 'email', placeholder: 'E-Mail', autocomplete: 'username', value: BT.loginUser, style: { width: '230px' }, disabled: BT.busy || BT.sending });
+  const pass = h('input', { class: 'inp', type: 'password', placeholder: 'Passwort', autocomplete: 'current-password', value: BT.loginPass, style: { width: '170px' }, disabled: BT.busy || BT.sending });
+  user.addEventListener('input', () => { BT.loginUser = user.value; });
+  pass.addEventListener('input', () => { BT.loginPass = pass.value; });
+  const go = () => {
+    const body = { username: user.value.trim(), password: pass.value };
+    if (!body.username || !body.password) { toast('Bitte E-Mail und Passwort eingeben.', 'err'); return; }
+    BT.loginPass = ''; pass.value = '';
+    btAction(() => btPost('/api/login', body)).then((r) => { if (r) { BT.busy = true; BT.job = 'login'; btRender(); } });
+  };
+  for (const el of [user, pass]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+  const failed = lg.ok === false && lg.message;
+  const box = h('div', { class: 'note ' + (failed || lg.error ? 'warn' : 'info'), style: { marginBottom: '12px', alignItems: 'center', flexWrap: 'wrap' } },
+    h('span', { style: { flexBasis: '100%', display: 'flex', gap: '8px', alignItems: 'flex-start' } }, icon(failed ? 'warn' : 'info'),
+      h('span', null, h('b', null, failed ? 'Anmeldung fehlgeschlagen: ' : 'Anmeldung am Backend: '), failed ? lg.message : lg.error || 'E-Mail und Passwort wie bei admin.vorteile.net (einmalig).')),
+    h('span', { style: { width: '16px' } }), user, pass,
+    h('button', { class: 'btn sm primary', disabled: BT.busy || BT.sending, onClick: go }, 'Anmelden'),
+    lg.stored && lg.ok !== false ? h('button', { class: 'btn sm', onClick: () => { BT.showLogin = false; BT.loginPass = ''; btRender(); } }, 'Abbrechen') : null,
+    lg.stored ? h('button', { class: 'btn sm ghost', disabled: BT.busy || BT.sending, title: 'Gespeicherte Zugangsdaten von diesem PC löschen', onClick: async () => { if (await confirmDialog('Gespeicherte Zugangsdaten von diesem PC löschen?', 'Löschen', true)) { await btAction(() => btPost('/api/logout'), 'Zugangsdaten gelöscht.'); BT.loginUser = null; btCheck(); } } }, 'Zugang löschen') : null,
+    h('span', { class: 'muted small', style: { flexBasis: '100%', paddingLeft: '24px' } }, 'Wird nur an den Bildtausch-Dienst auf diesem PC übergeben und dort verschlüsselt gespeichert (Windows-Datenschutz) – nur dein Windows-Benutzer kann es lesen.'));
+  if (!BT.loginFocused) { BT.loginFocused = true; setTimeout(() => (user.value ? pass : user).focus(), 0); }
+  return box;
 }
 function btRenderLive() {
   const ui = BT.ui; if (!ui) return;
@@ -4795,7 +4838,7 @@ function btRenderLive() {
   const st = BT.sending ? { text: BT.sendInfo, level: 'info' } : BT.online ? BT.status : { text: 'Nicht verbunden.', level: 'warn' };
   ui.status.className = 'bt-status ' + (st.level || 'info');
   ui.status.textContent = st.text || 'Bereit.';
-  for (const [id, dis] of [['btStart', !BT.online || BT.busy || BT.sending], ['btStop', !BT.busy || BT.job !== 'run'], ['btLogin', !BT.online || BT.busy || BT.sending]]) { const b = $('#' + id); if (b) b.disabled = dis; }
+  for (const [id, dis] of [['btStart', !btCanStart()], ['btStop', !BT.busy || BT.job !== 'run'], ['btLogin', !btCanStart()]]) { const b = $('#' + id); if (b) b.disabled = dis; }
   const dot = $('.bt-dot', ui.conn); if (dot) dot.className = 'bt-dot ' + (BT.busy ? 'busy' : 'on');
   const sd = $('#btShutdown'); if (sd) sd.disabled = !BT.online;
   // Ergebnisse
@@ -4860,6 +4903,8 @@ function btGroups(idsOnly) {
 }
 async function btStart() {
   if (!(await btCheck())) { toast('Der Bildtausch-Dienst ist nicht erreichbar.', 'err'); return; }
+  if (!btIsApi()) { toast('Es läuft noch die alte Version des Dienstes – bitte „Dienst beenden“ und neu starten.', 'err', 6000); return; }
+  if (!btLogin().stored) { toast('Bitte zuerst oben E-Mail und Passwort für das Backend eingeben.', 'err', 6000); return; }
   const groups = btGroups();
   if (!groups.length || groups.every((g) => !g.ids.length)) { toast('Bitte mindestens eine Offer-ID eintragen.', 'err'); return; }
   const empty = groups.find((g) => g.ids.length && !g.items.length);

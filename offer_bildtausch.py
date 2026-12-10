@@ -4,59 +4,68 @@
 Offer-Bildtausch für admin.vorteile.net
 =======================================
 
-Ersetzt in mehreren Offers die Bilder im Reiter „Featured Images“:
+Ersetzt in mehreren Offers die Bilder im Reiter „Featured Images“, direkt über die API des
+Backends (api.vorteile.net). Ein Browser wird nicht mehr gebraucht.
 
-    01 T3.jpg             ->  Feature T3 (Small)
-    02 T2.jpg             ->  Feature T2 (Medium)
-    03 T1.jpg             ->  Feature T1 (Large)
-    04 T1 Logo.jpg        ->  Feature T1 with Logo (Large)
-    05 Offer Details.jpg  ->  Offer Details Page
-    06 T4.jpg             ->  Feature T4 (Medium)
-    06 T4 EN.jpg          ->  Feature T4 EN (Medium) – optional. Ohne eigenes EN-Bild wird das
-                              T4-Bild übernommen, aber nur bei Offers, die dort schon ein Bild haben.
-                              Ein eigenes EN-Bild (Ordner oder „Datei …“) wird immer gesetzt.
+    01 T3.jpg             ->  Feature T3 (Small)              imageFeatureSmallName
+    02 T2.jpg             ->  Feature T2 (Medium)             imageFeatureMediumName
+    03 T1.jpg             ->  Feature T1 (Large)              imageFeatureLargeName
+    04 T1 Logo.jpg        ->  Feature T1 with Logo (Large)    imageFeatureT1Name
+    05 Offer Details.jpg  ->  Offer Details Page              imageOfferDetailsName
+    06 T4.jpg             ->  Feature T4 (Medium)             imageFeatureT4Name
+    06 T4 EN.jpg          ->  Feature T4 EN (Medium)          imageFeatureT4EnglishName
+                              optional. Ohne eigenes EN-Bild wird das T4-Bild übernommen, aber nur
+                              bei Offers, die dort schon ein Bild haben. Ein eigenes EN-Bild (Ordner
+                              oder „Datei …“) wird immer gesetzt.
 
 Die Bilder werden automatisch im gewählten Ordner gesucht. Alternativ (oder zusätzlich) kann
-man je Bildformat über „Datei …“ ein beliebiges Bild auswählen – das hat dann Vorrang.
+man je Bildformat über „Datei …“ ein beliebiges Bild auswählen; das hat dann Vorrang.
 Ersetzt werden nur die angehakten Bildformate (z. B. nur Feature T1).
 
 Ablauf je Offer:
-    https://admin.vorteile.net/offer/edit/<ID> öffnen  ->  sobald der Reiter
-    „Featured Images“ sichtbar ist, dorthin wechseln  ->  Bilder in die Felder laden
-    ->  „Update“  ->  Seite neu laden und prüfen, ob die Bild-URLs wirklich gewechselt haben.
+    1. GET  /offer/offer/<ID>             aktuellen Stand frisch lesen
+    2. POST /file/upload                  Bilder hochladen (je Bild und Feld einmal pro Lauf)
+    3. Sicherung des alten Stands als JSON in %USERPROFILE%\\.offer_bildtausch\\sicherung
+    4. PATCH /offer/offer/                {"original": <Stand>, "data": <Stand mit neuen Bildern>}
+    5. GET  /offer/offer/<ID>             Kontrolle: Die Bildfelder müssen die neuen Pfade haben,
+                                          alle anderen Felder müssen gleich geblieben sein.
+                                          Sonst hält der Lauf an.
+Alte Bilddateien werden nicht gelöscht: Andere Offers (z. B. Kopien) können dieselbe Datei nutzen.
 
-Einmalige Einrichtung (Eingabeaufforderung / Terminal):
-    pip install playwright
-    Google Chrome muss installiert sein (sonst wird Microsoft Edge verwendet).
+Anmeldung:
+    Einmal E-Mail und Passwort wie bei admin.vorteile.net eingeben. Sie werden verschlüsselt
+    abgelegt (Windows: Windows-Datenschutz/DPAPI in %USERPROFILE%\\.offer_bildtausch\\zugang.dat,
+    nur der eigene Windows-Benutzer kann sie lesen; Mac/Linux: Schlüsselbund über das Paket
+    „keyring“). Das Skript holt sich damit selbst einen Token und meldet sich neu an, wenn er
+    abläuft. Passwort und Token werden nie protokolliert.
+
+Voraussetzung:
+    Python 3.8 oder neuer. Keine Zusatzpakete.
 
 Start:
-    python offer_bildtausch.py            eigenes Fenster (wie bisher)
-    python offer_bildtausch.py --server   Hintergrund-Dienst für den Banner-Set-Generator
+    python offer_bildtausch.py              eigenes Fenster
+    python offer_bildtausch.py --server     Hintergrund-Dienst für den Banner-Set-Generator
+    python offer_bildtausch.py --zugang     Zugangsdaten in der Konsole hinterlegen bzw. ändern
 
 Steuerung aus dem Banner-Set-Generator (--server):
     Das Skript läuft ohne Fenster im Hintergrund und nimmt Aufträge über eine lokale
     Schnittstelle an (nur auf diesem Rechner erreichbar: http://127.0.0.1:47815).
     Im Banner-Set-Generator öffnet „Ins Backend“ ein Fenster mit denselben Einstellungen
-    wie hier (Bildfelder, Offer-IDs, Testlauf, Login prüfen, Stopp, Protokoll). Die Bilder
-    kommen direkt aus dem Set in Zielauflösung – kein Export, kein Ordner nötig.
+    wie hier (Anmeldung, Bildfelder, Offer-IDs, Testlauf, Stopp, Protokoll). Die Bilder
+    kommen direkt aus dem Set in Zielauflösung, ohne Export und ohne Ordner.
     Am einfachsten startet „Banner-Tool starten.bat“ Dienst und Tool zusammen.
     Unter Windows meldet sich der Dienst außerdem als Link „bsg-bildtausch:“ an, damit
     der Browser ihn später per Klick auf „Dienst starten“ selbst starten kann
     (abmelden: python offer_bildtausch.py --unregister).
-
-Hinweis zum Browser / Login:
-    Das Skript startet ein ganz normales Chrome-Fenster (ohne „Testsoftware“-Hinweis,
-    mit Erweiterungen und Passwort-Manager) und steuert es über die Chrome-Entwickler-
-    schnittstelle. Chrome erlaubt das seit Version 136 nur mit einem eigenen Profil, nicht
-    mit dem normalen Hauptprofil – daher beim ersten Mal in diesem Fenster einmal im
-    Backend einloggen, die Anmeldung bleibt gespeichert. Ist man nicht eingeloggt, meldet
-    das Skript den Fehler, wartet und legt nach dem Login automatisch los.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
+import base64
+import copy
+import http.client
 import http.server
+import io
 import json
 import os
 import queue
@@ -67,7 +76,9 @@ import sys
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.request
+import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -81,61 +92,71 @@ try:
 except ImportError:          # Python ohne Tk: nur der Dienst-Modus (--server) ist nutzbar
     tk = None
 
+APP_VERSION = "3.0"
+
 # =============================================================================
 # Einstellungen – hier anpassen, falls sich das Backend ändert
 # =============================================================================
-BASE_URL = "https://admin.vorteile.net"
+API_URL = "https://api.vorteile.net"
+ADMIN_URL = "https://admin.vorteile.net"        # nur für Links ins Backend
 EDIT_PATH = "/offer/edit/{id}"
-TAB_NAME = "Featured Images"   # Reiter mit den Bildfeldern
-SAVE_BUTTON = "Update"         # Speichern-Button unten rechts
+OFFER_GET = "/offer/offer/{id}"
+OFFER_PATCH = "/offer/offer/"                   # bei Offers steht die ID nicht im Pfad, sondern in data/original
+OFFER_VALIDATE = ("/offer/offer/validate/{id}", "/offer/offer/validate/")   # prüft, ohne zu speichern
+UPLOAD_PATH = "/file/upload"
+UPLOAD_ENTITY = "offerOffer"                    # entityName für /file/upload
+MEDIA_URL = "https://s3-eu-west-1.amazonaws.com/vorteile/"
+
+HEADERS = {
+    "Interface": "admin.vorteile.net", "employer": "1", "domain": ".vorteile.net",
+    "Accept": "application/json", "Origin": ADMIN_URL, "Referer": ADMIN_URL + "/",
+    "User-Agent": f"Mozilla/5.0 OfferBildtausch/{APP_VERSION}",   # ohne User-Agent blockt die Firewall
+}
+
+# Felder, die beim Speichern nicht mitgeschickt werden (verwaltet der Server selbst)
+OFFER_SKIP = ("createdAt", "updatedAt", "author")
+# Beziehungen gehen als ID an den Server (brand: 12 statt {"id": 12, "name": …}), wie in der Oberfläche
+RELATIONS_AS_ID = True
+# Felder, die sich beim Speichern ändern dürfen, ohne dass die Kontrolle Alarm schlägt
+VERIFY_IGNORE = ("updatedAt", "author")
 
 
 @dataclass(frozen=True)
 class ImageField:
-    key: str                      # interner Schlüssel
-    label: str                    # Feldbeschriftung im Backend (der Anfang des Textes reicht)
+    key: str                      # interner Schlüssel (wie im Banner-Set-Generator)
+    label: str                    # Feldbeschriftung in der Admin-Oberfläche
     file: str                     # erwarteter Dateiname ohne Endung
+    api: str                      # Feldname in der API (GET/PATCH und fieldName beim Upload)
     follows: str = ""             # ohne eigenes Bild: dasselbe Bild wie dieses Feld verwenden
     only_if_present: bool = False  # beim Übernehmen (follows) nur ersetzen, wo schon ein Bild ist;
                                    # ein eigenes Bild (Datei … / Ordner) wird immer gesetzt
 
 
-# Reihenfolge = Reihenfolge in der Oberfläche. Weitere Felder (z. B. andere EN-Varianten)
-# lassen sich einfach ergänzen, z. B.:
-#   ImageField("t3_en", "Feature T3 EN (Small)", "01 T3 EN", follows="t3", only_if_present=True)
+# Reihenfolge = Reihenfolge in der Oberfläche. Weitere Felder lassen sich einfach ergänzen, z. B.:
+#   ImageField("t3_en", "Feature T3 EN (Small)", "01 T3 EN", "imageFeatureSmallEnglishName",
+#              follows="t3", only_if_present=True)
 IMAGE_FIELDS = (
-    ImageField("t3", "Feature T3 (Small)", "01 T3"),
-    ImageField("t2", "Feature T2 (Medium)", "02 T2"),
-    ImageField("t1", "Feature T1 (Large)", "03 T1"),
-    ImageField("t1_logo", "Feature T1 with Logo (Large)", "04 T1 Logo"),
-    ImageField("details", "Offer Details Page", "05 Offer Details"),
-    ImageField("t4", "Feature T4 (Medium)", "06 T4"),
-    ImageField("t4_en", "Feature T4 EN (Medium)", "06 T4 EN", follows="t4", only_if_present=True),
+    ImageField("t3", "Feature T3 (Small)", "01 T3", "imageFeatureSmallName"),
+    ImageField("t2", "Feature T2 (Medium)", "02 T2", "imageFeatureMediumName"),
+    ImageField("t1", "Feature T1 (Large)", "03 T1", "imageFeatureLargeName"),
+    ImageField("t1_logo", "Feature T1 with Logo (Large)", "04 T1 Logo", "imageFeatureT1Name"),
+    ImageField("details", "Offer Details Page", "05 Offer Details", "imageOfferDetailsName"),
+    ImageField("t4", "Feature T4 (Medium)", "06 T4", "imageFeatureT4Name"),
+    ImageField("t4_en", "Feature T4 EN (Medium)", "06 T4 EN", "imageFeatureT4EnglishName",
+               follows="t4", only_if_present=True),
 )
 FIELD_BY_KEY = {f.key: f for f in IMAGE_FIELDS}
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".svg")   # erlaubt laut Backend: JPEG, JPG, PNG, SVG
 
 APP_DIR = Path.home() / ".offer_bildtausch"
-PROFILE_DIR = APP_DIR / "browser-profil"
 SETTINGS_FILE = APP_DIR / "einstellungen.json"
 LOG_FILE = APP_DIR / "protokoll.log"
-SCREENSHOT_DIR = APP_DIR / "fehler-screenshots"
+BACKUP_DIR = APP_DIR / "sicherung"              # Stand jedes Offers vor dem Speichern (JSON)
+CRED_FILE = APP_DIR / "zugang.dat"
 
-LOAD_TIMEOUT = 45     # Sekunden, bis die Bearbeitungsseite geladen sein muss
-SAVE_TIMEOUT = 180    # Sekunden für Speichern inkl. Upload
-PAGE_LOAD_MAX = 0     # Sekunden, die vor „Update“ zusätzlich aufs Fertigladen der ganzen Seite
-                      # gewartet wird (0 = nicht warten, nur auf die Bild-Uploads)
-UPLOAD_TIMEOUT = 180  # Sekunden, die alle Bild-Uploads zusammen höchstens dauern dürfen
-APPEAR_MAX = 10       # Sekunden, die nach den Uploads höchstens aufs Erscheinen der Bilder gewartet wird
-RECHECK_MAX = 5       # Sekunden Nachladezeit, bevor ein Bild bei der Kontrolle als „nicht ersetzt“ gilt
-
-ERROR_RE = re.compile(
-    r"error|fehler|fail|fehlgeschlagen|invalid|ungültig|exception|denied|verweigert|"
-    r"unauthori|forbidden|not found|nicht gefunden|required|erforderlich", re.I)
-CONFIRM_PATTERN = (r"^(ja|yes|ok|okay|bestätigen|confirm|speichern|save|update|"
-                   r"aktualisieren|weiter|continue|fortfahren)\b")
-LOGIN_PATH_RE = re.compile(
-    r"/(login|signin|sign-in|anmelden|anmeldung|auth|sso|2fa|two-factor|mfa|otp|verify)(/|$)", re.I)
+TIMEOUT = 60          # Sekunden je Anfrage
+UPLOAD_TIMEOUT = 180  # Sekunden je Bild-Upload
+TRIES = 3             # Versuche bei Verbindungs- und Serverfehlern (nicht beim Speichern)
 
 
 # =============================================================================
@@ -175,78 +196,45 @@ def parse_ids(text: str) -> list:
     return ids
 
 
-def md5_of(path) -> str:
-    h = hashlib.md5()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def file_part(url) -> str:
-    """Lesbarer Dateiname aus einer Bild-URL (ohne vorangestellten Hash)."""
-    if not url:
+def file_part(value) -> str:
+    """Lesbarer Dateiname aus einem Bildpfad (ohne vorangestellten Hash)."""
+    if not has_image(value):
         return "kein Bild"
-    name = url.split("?", 1)[0].rsplit("/", 1)[-1]
+    name = str(value).split("?", 1)[0].rsplit("/", 1)[-1]
     return re.sub(r"^[0-9a-f]{16,}-", "", name)
 
 
-def short_url(url: str) -> str:
-    u = urlparse(url)
-    return (u.path or url)[:80]
+def has_image(value) -> bool:
+    """Ist im Bildfeld ein Bild gesetzt? Leer oder ein Pfad, der auf „/“ endet, heißt: kein Bild."""
+    return isinstance(value, str) and bool(value.strip()) and not value.strip().endswith("/")
 
 
 def human_size(n: int) -> str:
     return f"{n / 1024:.0f} KB" if n < 1024 * 1024 else f"{n / 1024 / 1024:.1f} MB"
 
 
-def is_closed_error(e) -> bool:
-    s = str(e).lower()
-    return ("has been closed" in s or "target closed" in s
-            or "browser has disconnected" in s or "connection closed" in s)
-
-
-def find_chrome(custom=None):
-    """Pfad zum installierten Google Chrome (Fallback: Microsoft Edge) oder None."""
-    if custom and Path(custom).is_file():
-        return str(custom)
-    cands = []
-    if sys.platform == "win32":
-        for env in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
-            base = os.environ.get(env)
-            if base:
-                cands.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
-        try:
-            import winreg
-            for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-                try:
-                    with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe") as k:
-                        cands.append(Path(winreg.QueryValue(k, None)))
-                except OSError:
-                    pass
-        except ImportError:
-            pass
-        for env in ("PROGRAMFILES(X86)", "PROGRAMFILES"):
-            base = os.environ.get(env)
-            if base:
-                cands.append(Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe")
-    elif sys.platform == "darwin":
-        cands += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-                  Path.home() / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                  Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")]
-    else:
-        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
-                     "microsoft-edge"):
-            p = shutil.which(name)
-            if p:
-                cands.append(Path(p))
-    for c in cands:
-        try:
-            if c.is_file():
-                return str(c)
-        except OSError:
-            pass
+def image_type(path) -> str | None:
+    """MIME-Typ anhand des Dateiinhalts (JPEG, PNG, SVG) oder None."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    text = head.lstrip(b"\xef\xbb\xbf").lstrip().lower()
+    if text.startswith(b"<svg") or (text.startswith(b"<") and b"<svg" in text):
+        return "image/svg+xml"
     return None
+
+
+def upload_name(path: Path, mime: str) -> str:
+    """Dateiname für den Upload – mit der Endung, die zum Inhalt passt."""
+    ext = {"image/jpeg": (".jpg", ".jpeg"), "image/png": (".png",), "image/svg+xml": (".svg",)}[mime]
+    name = path.name if path.suffix.lower() in ext else path.stem + ext[0]
+    return re.sub(r'["\r\n\\]', "_", name)
 
 
 def open_folder(path: Path):
@@ -262,123 +250,394 @@ def open_folder(path: Path):
         pass
 
 
-# =============================================================================
-# JavaScript, das im Backend ausgeführt wird
-# =============================================================================
-JS_STATE = r"""
-(tabName) => {
-  const vis = el => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
-  const txt = el => (el.textContent || '').replace(/\s+/g, ' ').trim();
-  const login = Array.from(document.querySelectorAll(
-      'input[type=password], input[autocomplete="one-time-code"]')).some(vis);
-  let header = null;
-  for (const h of document.querySelectorAll('h1, h2, h3, h4, .v-toolbar__title')) {
-    const m = txt(h).match(/Edit Offer:\s*(.*?)\s*\[#\s*(\d+)\s*\]/i);
-    if (m) { header = {name: m[1], id: m[2]}; break; }
-  }
-  const tabEl = Array.from(document.querySelectorAll('[role=tab]'))
-      .find(t => txt(t).toLowerCase() === tabName.toLowerCase());
-  const tab = !!tabEl && vis(tabEl);
-  const tab_active = !!tabEl && (tabEl.getAttribute('aria-selected') === 'true'
-                                 || tabEl.classList.contains('v-tab--active'));
-  const snack = Array.from(document.querySelectorAll('.v-snack__wrapper'))
-      .filter(vis).map(txt).filter(Boolean).join(' | ');
-  return {login, header, tab, tab_active, snack};
-}
-"""
-
-JS_CLICK_TAB = r"""
-(tabName) => {
-  const txt = el => (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const t = Array.from(document.querySelectorAll('[role=tab]')).find(t => txt(t) === tabName.toLowerCase());
-  if (!t) return false;
-  t.click();
-  return true;
-}
-"""
-
-# Findet zu jeder Feldbeschriftung das <input type=file> und das aktuelle Bild.
-JS_FIND_FIELDS = r"""
-(fields) => {
-  const vis = el => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
-  const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const labels = Array.from(document.querySelectorAll('label')).filter(vis);
-  const out = {};
-  for (const f of fields) {
-    const want = norm(f.label);
-    const hits = labels.filter(l => {
-      const t = norm(l.textContent);
-      return t === want || t.startsWith(want + ' ');
-    });
-    if (hits.length !== 1) { out[f.key] = {ok: false, count: hits.length}; continue; }
-    const lab = hits[0];
-    let input = lab.htmlFor ? document.getElementById(lab.htmlFor) : null;
-    if (!input || input.type !== 'file') {
-      const box = lab.closest('.v-input');
-      input = box ? box.querySelector('input[type=file]') : null;
-    }
-    if (!input) { out[f.key] = {ok: false, count: 1, noInput: true}; continue; }
-    input.setAttribute('data-bildtausch', f.key);
-    const row = lab.closest('.row') || (lab.closest('.v-input') || lab).parentElement;
-    const link = row ? row.querySelector('a[href]') : null;
-    const img = row ? row.querySelector('img[src]') : null;
-    // „Fingerabdruck“ der Bildvorschau (außerhalb des Eingabefelds) – ändert sich, sobald ein
-    // neues Bild hochgeladen ist und angezeigt wird
-    const sig = row ? Array.from(row.querySelectorAll('a[href], img[src], .v-image__image'))
-        .filter(e => !e.closest('.v-input'))
-        .map(e => e.href || e.src || e.style.backgroundImage || '').join('|') : '';
-    out[f.key] = {ok: true, label: (lab.textContent || '').trim(),
-                  href: link ? link.href : (img ? img.src : null), sig};
-  }
-  return out;
-}
-"""
-
-JS_CONFIRM_DIALOG = r"""
-(pattern) => {
-  const vis = el => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
-  const txt = el => (el.textContent || '').replace(/\s+/g, ' ').trim();
-  const dialogs = Array.from(document.querySelectorAll(
-      '.v-dialog--active, [role=dialog], [role=alertdialog]')).filter(vis);
-  if (!dialogs.length) return null;
-  const d = dialogs[dialogs.length - 1];
-  const buttons = Array.from(d.querySelectorAll('button')).filter(vis);
-  const rx = new RegExp(pattern, 'i');
-  const b = buttons.find(b => rx.test(txt(b)));
-  if (b) b.setAttribute('data-bildtausch-confirm', '1');
-  return {text: txt(d).slice(0, 300), buttons: buttons.map(txt), confirm: b ? txt(b) : null};
-}
-"""
-
-JS_CLICK_MARKED = r"""
-() => {
-  const b = document.querySelector('[data-bildtausch-confirm="1"]');
-  document.querySelectorAll('[data-bildtausch-confirm]').forEach(e => e.removeAttribute('data-bildtausch-confirm'));
-  if (b) b.click();
-  return !!b;
-}
-"""
-
-# Tippt gerade jemand im Login-Formular? (Dann die Seite nicht neu laden.)
-JS_LOGIN_IN_USE = r"""
-() => {
-  const a = document.activeElement;
-  if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && a.type !== 'hidden') return true;
-  return Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=checkbox])'))
-      .some(i => (i.value || '').length > 0);
-}
-"""
-
-JS_VALIDATION = r"""
-() => Array.from(document.querySelectorAll('.v-input.error--text')).map(i => {
-  const l = i.querySelector('label'), m = i.querySelector('.v-messages__message');
-  return [l && l.textContent.trim(), m && m.textContent.trim()].filter(Boolean).join(': ');
-}).filter(Boolean)
-"""
+def write_log(text: str):
+    try:
+        APP_DIR.mkdir(parents=True, exist_ok=True)
+        with open(LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  {text}\n")
+    except OSError:
+        pass
 
 
 # =============================================================================
-# Browser-Steuerung (läuft in eigenem Thread)
+# Zugangsdaten – verschlüsselt ablegen (wie im Flyer Generator und im NL-Tool)
+# =============================================================================
+_CRED_PURPOSE = b"offer-bildtausch/zugang/v1"   # bindet die DPAPI-Verschlüsselung an dieses Tool
+KEYRING_SERVICE = "offer-bildtausch-backend"    # Name im Schlüsselbund (Mac/Linux)
+ENV_USER, ENV_PASS = "VORTEILE_USER", "VORTEILE_PASS"   # Ausweichlösung ohne gespeicherte Daten
+CRED_HINT = ("Wird verschlüsselt auf diesem PC gespeichert (Windows-Datenschutz) – nur dein "
+             "Windows-Benutzer kann es lesen.") if sys.platform == "win32" else \
+            "Wird im Schlüsselbund des Systems gespeichert."
+
+
+class CredError(Exception):
+    pass
+
+
+def _dpapi(data: bytes, decrypt: bool) -> bytes:
+    """Windows-Datenschutz (CryptProtectData / CryptUnprotectData) – nur für den angemeldeten Windows-Benutzer."""
+    import ctypes
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    def blob(b: bytes):
+        buf = ctypes.create_string_buffer(b, len(b))            # muss leben, solange der BLOB benutzt wird
+        return BLOB(len(b), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+    crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
+    fn = crypt32.CryptUnprotectData if decrypt else crypt32.CryptProtectData
+    fn.argtypes = [ctypes.POINTER(BLOB), ctypes.c_void_p if decrypt else wintypes.LPCWSTR,
+                   ctypes.POINTER(BLOB), ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(BLOB)]
+    fn.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    (inp, _b1), (purpose, _b2), out = blob(data), blob(_CRED_PURPOSE), BLOB()
+    if not fn(ctypes.byref(inp), None, ctypes.byref(purpose), None, None, 0x01, ctypes.byref(out)):
+        raise CredError("Windows konnte die Zugangsdaten nicht " + (
+            "entschlüsseln – sie wurden unter einem anderen Windows-Benutzer oder auf einem anderen PC "
+            "gespeichert. Bitte neu eingeben." if decrypt else "verschlüsseln."))
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        kernel32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
+
+
+def _keyring():
+    try:
+        import keyring
+        return keyring
+    except ImportError:
+        raise CredError("Auf Mac/Linux werden die Zugangsdaten im Schlüsselbund abgelegt – dafür bitte einmal "
+                        "installieren:  pip install keyring") from None
+
+
+def _cred_raw() -> dict:
+    try:
+        d = json.loads(CRED_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        raise CredError(f"{CRED_FILE.name} ist beschädigt – bitte die Zugangsdaten neu eingeben.") from None
+
+
+def cred_store(user: str, password: str) -> str:
+    """Zugangsdaten verschlüsselt ablegen → Art der Ablage."""
+    user = (user or "").strip()
+    if not user or not password:
+        raise CredError("E-Mail und Passwort dürfen nicht leer sein.")
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    d = {"_hinweis": "Zugangsdaten zum Backend – verschlüsselt. Nicht weitergeben.", "art": ""}
+    if sys.platform == "win32":
+        plain = json.dumps({"benutzer": user, "passwort": password}, ensure_ascii=False).encode("utf-8")
+        d.update(art="dpapi", daten=base64.b64encode(_dpapi(plain, False)).decode("ascii"))
+    else:
+        _keyring().set_password(KEYRING_SERVICE, user, password)
+        d.update(art="keyring", benutzer=user)
+    tmp = CRED_FILE.with_name(CRED_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
+    try:
+        tmp.chmod(0o600)
+    except OSError:
+        pass
+    tmp.replace(CRED_FILE)
+    _cred_cache.clear()
+    return d["art"]
+
+
+def cred_load() -> tuple[str, str]:
+    """→ (E-Mail, Passwort). Wirft CredError, wenn nichts hinterlegt oder nicht lesbar ist."""
+    d = _cred_raw()
+    if d.get("art") == "dpapi":
+        if sys.platform != "win32":
+            raise CredError("Die Zugangsdaten wurden unter Windows gespeichert und sind hier nicht lesbar.")
+        try:
+            plain = json.loads(_dpapi(base64.b64decode(d.get("daten") or ""), True).decode("utf-8"))
+        except CredError:
+            raise
+        except Exception:
+            raise CredError(f"{CRED_FILE.name} ist beschädigt – bitte die Zugangsdaten neu eingeben.") from None
+        user, pw = str(plain.get("benutzer") or ""), str(plain.get("passwort") or "")
+        if user and pw:
+            return user, pw
+    elif d.get("art") == "keyring" and d.get("benutzer"):
+        pw = _keyring().get_password(KEYRING_SERVICE, d["benutzer"])
+        if pw:
+            return d["benutzer"], pw
+        raise CredError("Im Schlüsselbund steht kein Passwort mehr – bitte die Zugangsdaten neu eingeben.")
+    if os.environ.get(ENV_USER) and os.environ.get(ENV_PASS):
+        return os.environ[ENV_USER], os.environ[ENV_PASS]
+    raise CredError("Es sind keine Zugangsdaten hinterlegt – bitte E-Mail und Passwort eingeben.")
+
+
+def cred_delete() -> bool:
+    try:
+        d = _cred_raw()
+    except CredError:
+        d = {}
+    if d.get("art") == "keyring" and d.get("benutzer"):
+        try:
+            _keyring().delete_password(KEYRING_SERVICE, d["benutzer"])
+        except Exception:
+            pass
+    _cred_cache.clear()
+    try:
+        CRED_FILE.unlink()
+        return True
+    except OSError:
+        return False
+
+
+_cred_cache: dict = {}
+
+
+def cred_info() -> dict:
+    """{"stored", "user", "source", "error"} – ohne Passwort. Zwischengespeichert, solange sich die Datei
+    nicht ändert (wird vom Browser regelmäßig abgefragt)."""
+    try:
+        st = CRED_FILE.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    key = (key, bool(os.environ.get(ENV_USER) and os.environ.get(ENV_PASS)))
+    if _cred_cache.get("key") == key:
+        return dict(_cred_cache["info"])
+    info = {"stored": False, "user": "", "source": "", "error": ""}
+    try:
+        user, _ = cred_load()
+        src = _cred_raw().get("art") or "umgebung"
+        info.update(stored=True, user=user, source=src)
+    except CredError as e:
+        if CRED_FILE.exists():
+            info["error"] = str(e)
+    except Exception as e:                                          # z. B. Schlüsselbund nicht erreichbar
+        info["error"] = str(e)
+    _cred_cache.update(key=key, info=info)
+    return dict(info)
+
+
+# =============================================================================
+# API-Zugriff (nur Standardbibliothek)
+# =============================================================================
+class ApiError(Exception):
+    def __init__(self, msg, status=None, data=None):
+        super().__init__(msg)
+        self.status = status         # None = keine Verbindung
+        self.data = data
+
+
+class LoginError(Exception):
+    pass
+
+
+def server_message(data) -> str:
+    """Fehlermeldung des Servers in Kurzform."""
+    if isinstance(data, dict):
+        parts = [str(data[k]) for k in ("message", "error", "error_description", "detail", "title")
+                 if data.get(k) not in (None, "", [], {})]
+        if not parts and data.get("errors"):
+            parts.append(json.dumps(data["errors"], ensure_ascii=False))
+        text = " – ".join(dict.fromkeys(parts))
+    elif isinstance(data, (list, tuple)):
+        text = "; ".join(map(str, data))
+    else:
+        text = re.sub(r"<[^>]+>", " ", str(data or ""))
+    return re.sub(r"\s+", " ", text).strip()[:300]
+
+
+def encode_multipart(fields: dict, files: dict) -> tuple[bytes, str]:
+    boundary = "----OfferBildtausch" + uuid.uuid4().hex
+    out = io.BytesIO()
+    for name, value in fields.items():
+        out.write(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+                  .encode("utf-8"))
+    for name, (filename, content, mime) in files.items():
+        out.write(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                  f'Content-Type: {mime}\r\n\r\n'.encode("utf-8"))
+        out.write(content)
+        out.write(b"\r\n")
+    out.write(f"--{boundary}--\r\n".encode("ascii"))
+    return out.getvalue(), f"multipart/form-data; boundary={boundary}"
+
+
+def _parse(raw: bytes):
+    if not raw or not raw.strip():
+        return None
+    text = raw.decode("utf-8", "replace")
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+class Backend:
+    """Anmeldung und Anfragen an api.vorteile.net. Der Token liegt nur im Speicher."""
+
+    def __init__(self, api: str = API_URL):
+        self.api = api.rstrip("/")
+        self.token = None
+        self.user = ""
+        self._creds = None               # (E-Mail, Passwort) für die erneute Anmeldung – nur im Speicher
+        self._opener = urllib.request.build_opener()     # nutzt die Proxy-Einstellungen des Systems
+
+    def forget(self):
+        self.token, self.user, self._creds = None, "", None
+
+    def _send(self, method, path, body=None, *, fields=None, files=None, auth=True, timeout=TIMEOUT):
+        headers = dict(HEADERS)
+        if auth and self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        data = None
+        if files is not None:
+            data, headers["Content-Type"] = encode_multipart(fields or {}, files)
+        elif body is not None:
+            data, headers["Content-Type"] = json.dumps(body).encode("utf-8"), "application/json"
+        req = urllib.request.Request(self.api + path, data=data, method=method, headers=headers)
+        try:
+            with self._opener.open(req, timeout=timeout) as r:
+                return r.status, _parse(r.read())
+        except urllib.error.HTTPError as e:
+            try:
+                raw = e.read()
+            except Exception:
+                raw = b""
+            return e.code, _parse(raw)
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as e:   # Timeout, Abbruch, Proxy …
+            reason = getattr(e, "reason", None) or e
+            raise ApiError(f"Keine Verbindung zum Backend ({reason})", None) from None
+
+    def login(self, user: str | None = None, password: str | None = None):
+        """Anmelden. Ohne Angaben mit den gespeicherten Zugangsdaten (wirft CredError, wenn keine da sind)."""
+        if user is None:
+            user, password = cred_load()
+        st, data = self._send("POST", "/token", {"grant_type": "password", "username": user,
+                                                 "password": password}, auth=False)
+        msg = server_message(data)
+        if password:
+            msg = msg.replace(password, "***")
+        if st == 200 and isinstance(data, dict):
+            token = data.get("token") or data.get("access_token")
+            if not token:
+                raise LoginError("Die Anmeldung hat keinen Token geliefert.")
+            self.token, self.user, self._creds = token, user, (user, password)
+            return data
+        if st in (400, 401, 403):
+            raise LoginError(f"Anmeldung abgelehnt – E-Mail oder Passwort falsch? (HTTP {st}"
+                             + (f": {msg})" if msg else ")"))
+        raise ApiError(f"Anmeldung nicht möglich (HTTP {st}{': ' + msg if msg else ''})", st, data)
+
+    def _relogin(self):
+        if self._creds:
+            self.login(*self._creds)
+        else:
+            self.login()
+
+    def call(self, method, path, body=None, *, fields=None, files=None, retry=True, timeout=TIMEOUT):
+        """Anfrage mit Anmeldung. Bei 401 einmal neu anmelden; bei Verbindungs-/Serverfehlern
+        (nur mit retry=True) bis zu TRIES Versuche. Gibt die Antwort zurück oder wirft ApiError."""
+        if not self.token:
+            self._relogin()
+        tries = TRIES if retry else 1
+        attempt, relogged = 0, False
+        while True:
+            attempt += 1
+            try:
+                st, data = self._send(method, path, body, fields=fields, files=files, timeout=timeout)
+            except ApiError:
+                if attempt < tries:
+                    time.sleep(2 * attempt)
+                    continue
+                raise
+            if st == 401 and not relogged:                 # Token abgelaufen: neu anmelden, wiederholen
+                relogged = True
+                attempt -= 1
+                self._relogin()
+                continue
+            if (st == 429 or st >= 500) and attempt < tries:
+                time.sleep(2 * attempt)
+                continue
+            if 200 <= st < 300:
+                return data
+            msg = server_message(data)
+            raise ApiError(f"HTTP {st}" + (f": {msg}" if msg else ""), st, data)
+
+
+# =============================================================================
+# Offer-Daten: Speicherform, Kontrolle, Sicherung
+# =============================================================================
+def unwrap(data):
+    """Einzelobjekte kommen meist direkt, manchmal unter „data“."""
+    if isinstance(data, dict) and isinstance(data.get("data"), dict) and "id" not in data:
+        return data["data"]
+    return data
+
+
+def offer_title(d: dict) -> str:
+    for k in ("title", "name", "titleDe"):
+        v = d.get(k)
+        if isinstance(v, dict):
+            v = v.get("DE") or v.get("de") or next((x for x in v.values() if x), "")
+        if v:
+            return str(v).strip()
+    return ""
+
+
+def form_value(v):
+    """Wert so, wie die Oberfläche ihn sendet: Beziehungen als ID."""
+    if RELATIONS_AS_ID:
+        if isinstance(v, dict) and "id" in v:
+            return v["id"]
+        if isinstance(v, list) and v and all(isinstance(x, dict) and "id" in x for x in v):
+            return [x["id"] for x in v]
+    return copy.deepcopy(v)
+
+
+def build_data(original: dict, changes: dict) -> dict:
+    """Neuer Stand = frisch gelesener Stand ohne Nur-Lese-Felder, nur die Bildfelder geändert."""
+    data = {k: form_value(v) for k, v in original.items() if k not in OFFER_SKIP}
+    data.update(changes)
+    return data
+
+
+def _norm(v):
+    """Für den Vergleich: Listen von Objekten mit ID nach ID sortiert (Reihenfolge ist egal)."""
+    if isinstance(v, list) and v and all(isinstance(x, dict) and "id" in x for x in v):
+        v = sorted(v, key=lambda x: str(x.get("id")))
+    return json.dumps(v, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def unexpected_changes(before: dict, after: dict, changed: set) -> list:
+    """Felder, die sich geändert haben, obwohl nur `changed` geändert werden sollte."""
+    bad = []
+    for k in sorted(set(before) | set(after)):
+        if k in changed or k in VERIFY_IGNORE:
+            continue
+        a, b = before.get(k), after.get(k)
+        if _norm(a) == _norm(b):
+            continue
+        if a is None and b is False:        # Ja/Nein-Schalter: leer (null) wird beim Speichern zu „nein“
+            continue
+        bad.append(k)
+    return bad
+
+
+def same_path(a, b) -> bool:
+    if not (isinstance(a, str) and isinstance(b, str)):
+        return False
+    a, b = a.strip().lstrip("/"), b.strip().lstrip("/")
+    return a == b or a.endswith("/" + b) or b.endswith("/" + a)
+
+
+def backup_offer(oid, data) -> Path:
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    p = BACKUP_DIR / f"offer_{oid}_{datetime.now():%Y%m%d_%H%M%S}.json"
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    return p
+
+
+# =============================================================================
+# Bildtausch (läuft in eigenem Thread)
 # =============================================================================
 class StopRequested(Exception):
     pass
@@ -386,6 +645,10 @@ class StopRequested(Exception):
 
 class OfferError(Exception):
     pass
+
+
+class RunHalted(Exception):
+    """Etwas Unerwartetes ist passiert – der Lauf hält an, damit es geprüft werden kann."""
 
 
 @dataclass
@@ -397,107 +660,18 @@ class OfferResult:
     group: str = ""              # z. B. Set-Name, wenn mehrere Sets in einem Lauf
 
 
-class NetTracker:
-    """Beobachtet die Anfragen der Seite – so wissen wir, wann Upload und Speichern
-    wirklich fertig sind und ob der Server einen Fehler gemeldet hat.
-    „Schreibende“ Anfragen (POST/PUT/PATCH/DELETE = Upload, Speichern) werden getrennt
-    verfolgt, damit Hintergrund-Abfragen der Seite das Warten nicht verlängern."""
-    TYPES = ("xhr", "fetch", "document")
+class ApiWorker(threading.Thread):
+    """Arbeitet die Aufträge nacheinander ab und meldet alles über die Queue `out`:
+    ("log", text, level) · ("status", text, level) · ("progress", n, total) · ("attention",)
+    ("login_state", ok, user, message) · ("result", dict) · ("job_done", kind, result)"""
 
-    def __init__(self, page):
-        self.pending = {}            # request -> (startzeit, methode)
-        self.last = time.monotonic()
-        self.last_write = time.monotonic()
-        self.marked = False
-        self.started = 0             # schreibende Anfragen seit mark()
-        self.failures = []
-        page.on("request", self._on_request)
-        page.on("requestfinished", self._on_finished)
-        page.on("requestfailed", self._on_failed)
-        page.on("response", self._on_response)
-
-    @staticmethod
-    def _is_write(req) -> bool:
-        return req.method not in ("GET", "HEAD", "OPTIONS")
-
-    def _touch(self, req):
-        now = time.monotonic()
-        self.last = now
-        if self._is_write(req):
-            self.last_write = now
-
-    def _on_request(self, req):
-        if req.resource_type in self.TYPES:
-            self.pending[req] = (time.monotonic(), req.method)
-            self._touch(req)
-            if self.marked and self._is_write(req):
-                self.started += 1
-
-    def _on_finished(self, req):
-        if self.pending.pop(req, None) is not None:
-            self._touch(req)
-
-    def _on_failed(self, req):
-        self._on_finished(req)
-        if self.marked and req.resource_type in ("xhr", "fetch") and self._is_write(req):
-            self.failures.append(f"{req.method} {short_url(req.url)}: {req.failure or 'abgebrochen'}")
-
-    def _on_response(self, resp):
-        req = resp.request
-        # Antwort da = Server ist fertig. (Liest die Seite den Inhalt einer Antwort nie aus,
-        # meldet Chromium sonst nie „requestfinished“.)
-        if self.pending.pop(req, None) is not None:
-            self._touch(req)
-        if (self.marked and resp.status >= 400 and req.resource_type in ("xhr", "fetch")
-                and self._is_write(req)):
-            self.failures.append(f"{req.method} {short_url(req.url)}: HTTP {resp.status}")
-
-    def reset(self):
-        """Beim Seitenwechsel: Anfragen der alten Seite sind egal."""
-        self.pending.clear()
-        self.last = self.last_write = time.monotonic()
-
-    def describe_pending(self) -> str:
-        now = time.monotonic()
-        return ", ".join(f"{m} {short_url(r.url)} ({now - t:.0f}s)" for r, (t, m) in self.pending.items())
-
-    def mark(self):
-        self.marked, self.started, self.failures = True, 0, []
-
-    def unmark(self):
-        self.marked = False
-
-    def quiet_for(self, writes_only: bool = False) -> float:
-        """Sekunden ohne laufende Anfrage. writes_only: nur Upload/Speichern zählt.
-        Laufende Uploads zählen immer; lange GET-Abfragen (> 30 s) werden ignoriert."""
-        now = time.monotonic()
-        for start, method in self.pending.values():
-            if method not in ("GET", "HEAD", "OPTIONS"):
-                return 0.0
-            if not writes_only and now - start < 30:
-                return 0.0
-        return now - (self.last_write if writes_only else self.last)
-
-
-class BrowserWorker(threading.Thread):
-    def __init__(self, out: queue.Queue, base_url: str = BASE_URL, headless: bool = False,
-                 profile_dir: Path = PROFILE_DIR, chrome_path=None):
-        super().__init__(daemon=True, name="browser-worker")
+    def __init__(self, out: queue.Queue, api_url: str = API_URL):
+        super().__init__(daemon=True, name="api-worker")
         self.out = out
-        self.base_url = base_url.rstrip("/")
-        self.base_host = urlparse(self.base_url).hostname
-        self.headless = headless
-        self.profile_dir = Path(profile_dir)
-        self.chrome_path = chrome_path
+        self.api = Backend(api_url)
         self.jobs = queue.Queue()
         self.stop_event = threading.Event()
-        self._pw = None
-        self.browser = None
-        self.ctx = None
-        self.page = None
-        self.net = None
-        self.proc = None
-        self._disconnected = True
+        self.uploads = {}                # (Datei, API-Feld) -> Pfad auf dem Server (je Lauf)
 
     # ---------------------------------------------------------------- Kommunikation
     def log(self, text, level="info"):
@@ -514,568 +688,255 @@ class BrowserWorker(threading.Thread):
         self.stop_event.set()
         self.jobs.put(None)
 
-    # ---------------------------------------------------------------- Hauptschleife
-    def run(self):
-        try:
-            from playwright.sync_api import sync_playwright
-            with sync_playwright() as pw:
-                self._pw = pw
-                while True:
-                    item = self.jobs.get()
-                    if item is None:
-                        break
-                    kind, kwargs = item
-                    result = None
-                    try:
-                        self._ensure_browser()
-                        if kind == "login":
-                            result = self._job_login(**kwargs)
-                        elif kind == "run":
-                            result = self._job_run(**kwargs)
-                        elif kind == "batch":
-                            result = self._job_batch(**kwargs)
-                    except StopRequested:
-                        self.log("Abgebrochen.", "warn")
-                        self.status("Abgebrochen.", "warn")
-                    except Exception as e:
-                        if is_closed_error(e):
-                            self.log("Das Chrome-Fenster wurde geschlossen – Vorgang abgebrochen.", "error")
-                            self.status("Chrome geschlossen – beim nächsten Start wird es neu geöffnet.", "error")
-                            self._forget_browser()
-                        else:
-                            self.log(f"Fehler: {e}", "error")
-                            self.log(traceback.format_exc(), "debug")
-                            self.status("Fehler – siehe Protokoll.", "error")
-                    finally:
-                        self.out.put(("job_done", kind, result))
-                self._close_browser()
-        except Exception as e:
-            self.log(f"Die Browser-Steuerung konnte nicht gestartet werden: {e}", "error")
-            self.log(traceback.format_exc(), "debug")
-            self.out.put(("job_done", "fatal", None))
-
-    # ---------------------------------------------------------------- Browser (normales Chrome)
-    def _devtools_endpoint(self):
-        """WebSocket-Adresse eines laufenden Chrome mit dem Tool-Profil – oder None."""
-        try:
-            first, path = (self.profile_dir / "DevToolsActivePort").read_text().split()[:2]
-            port = int(first)
-        except Exception:
-            return None
-        try:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # localhost nie über Proxy
-            with opener.open(f"http://127.0.0.1:{port}/json/version", timeout=2) as r:
-                info = json.loads(r.read().decode("utf-8"))
-            return info.get("webSocketDebuggerUrl") or f"ws://127.0.0.1:{port}{path}"
-        except Exception:
-            return None
-
-    def _start_chrome(self):
-        """Startet das installierte Chrome ganz normal – nur mit eigenem Profil und
-        eingeschalteter Entwicklerschnittstelle (kein „Testsoftware“-Modus)."""
-        exe = find_chrome(self.chrome_path)
-        if not exe:
-            raise RuntimeError("Google Chrome wurde nicht gefunden. Bitte Chrome installieren "
-                               "oder beim Start den Pfad zu chrome.exe auswählen.")
-        self.profile_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            (self.profile_dir / "DevToolsActivePort").unlink()
-        except OSError:
-            pass
-        args = [exe, "--remote-debugging-port=0", f"--user-data-dir={self.profile_dir}",
-                "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen",
-                # weiterarbeiten, auch wenn das Fenster verdeckt/im Hintergrund ist (sonst bremst Chrome)
-                "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
-                "--disable-renderer-backgrounding"]
-        args += ["--headless=new", "--window-size=1600,1000"] if self.headless else ["--start-maximized"]
-        if sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0:
-            args.append("--no-sandbox")            # Chrome startet als root unter Linux sonst nicht
-        args.append("about:blank")
-        kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-        if sys.platform == "win32":
-            kw["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0)
-                                   | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-        else:
-            kw["start_new_session"] = True
-        self.proc = subprocess.Popen(args, **kw)
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < 30:
-            ws = self._devtools_endpoint()
-            if ws:
-                return ws, exe
-            if self.proc.poll() is not None and time.monotonic() - t0 > 3:
-                raise RuntimeError("Ein Chrome-Fenster mit dem Profil des Tools ist schon offen, lässt sich "
-                                   "aber nicht steuern. Bitte dieses Chrome-Fenster schließen und erneut starten.")
-            time.sleep(0.25)
-        raise RuntimeError("Chrome wurde gestartet, ist aber nicht erreichbar "
-                           "(evtl. sperrt eine Firmenrichtlinie die Chrome-Entwicklerschnittstelle).")
-
-    def _ensure_browser(self):
-        if self.browser is not None and not self._disconnected:
-            if self._devtools_endpoint() is None:       # Chrome wurde inzwischen geschlossen
-                self._forget_browser()
-            else:
-                try:
-                    if self.page is None or self.page.is_closed():
-                        self.page = self.ctx.new_page()
-                        self._setup_page()
-                    self.page.bring_to_front()
-                    return
-                except Exception:
-                    self._forget_browser()
-
-        self.status("Chrome wird gestartet …")
-        ws = self._devtools_endpoint()            # läuft das Tool-Chrome noch von vorhin?
-        if ws:
-            how = "bereits geöffnetes Chrome-Fenster"
-        else:
-            ws, exe = self._start_chrome()
-            how = Path(exe).name
-        self.browser = self._pw.chromium.connect_over_cdp(ws)
-        self._disconnected = False
-        self.browser.on("disconnected", lambda *_: setattr(self, "_disconnected", True))
-        self.ctx = self.browser.contexts[0] if self.browser.contexts else self.browser.new_context()
-        blank = [p for p in self.ctx.pages
-                 if p.url in ("about:blank", "chrome://newtab/", "chrome://new-tab-page/")]
-        self.page = blank[0] if blank else self.ctx.new_page()
-        self._setup_page()
-        try:
-            self.page.bring_to_front()
-        except Exception:
-            pass
-        self.log(f"Chrome bereit ({how}).")
-
-    def _setup_page(self):
-        self.page.set_default_timeout(30_000)
-        self.net = NetTracker(self.page)
-        self.page.on("dialog", self._on_dialog)
-
-    def _on_dialog(self, dialog):
-        if dialog.type != "beforeunload":
-            self.log(f"   Browser-Hinweis ({dialog.type}): {dialog.message} → bestätigt", "warn")
-        try:
-            dialog.accept()
-        except Exception:
-            pass
-
-    def _forget_browser(self):
-        self.browser = None
-        self.ctx = None
-        self.page = None
-        self._disconnected = True
-
-    def _close_browser(self):
-        """Beim Beenden des Tools: das Tool-Chrome sauber schließen (Cookies werden gespeichert)."""
-        if self.browser is not None and not self._disconnected:
-            try:
-                self.browser.new_browser_cdp_session().send("Browser.close")
-            except Exception:
-                pass
-            try:
-                self.browser.close()
-            except Exception:
-                pass
-        if self.proc is not None:
-            try:
-                self.proc.wait(timeout=10)
-            except Exception:
-                try:
-                    self.proc.terminate()
-                except Exception:
-                    pass
-        self._forget_browser()
-
-    # ---------------------------------------------------------------- kleine Bausteine
     def _check_stop(self):
         if self.stop_event.is_set():
             raise StopRequested()
 
-    def _eval(self, js, arg=None):
-        try:
-            return self.page.evaluate(js, arg)
-        except Exception as e:
-            if is_closed_error(e):
-                raise
-            return None            # z. B. während einer Navigation
-
-    def _state(self):
-        return self._eval(JS_STATE, TAB_NAME)
-
-    def _is_login_url(self) -> bool:
-        try:
-            u = urlparse(self.page.url)
-        except Exception:
-            return False
-        if u.scheme not in ("http", "https"):
-            return False
-        if u.hostname and self.base_host and u.hostname != self.base_host:
-            return True                         # Weiterleitung zu einem Login-Anbieter
-        return bool(LOGIN_PATH_RE.search(u.path or ""))
-
-    def _on_login_page(self, st=None) -> bool:
-        st = st if st is not None else self._state()
-        return self._is_login_url() or bool(st and st.get("login"))
-
-    def _wait_quiet(self, min_quiet=1.0, timeout=30.0, writes_only=False) -> bool:
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if self.net.quiet_for(writes_only) >= min_quiet:
-                return True
-            self.page.wait_for_timeout(150)
-        what = "Upload" if writes_only else "Seite"
-        self.log(f"{what} nach {timeout:.0f}s nicht ruhig – offen: {self.net.describe_pending()}", "debug")
-        return False
-
-    def _goto(self, url):
-        from playwright.sync_api import Error as PWError, TimeoutError as PWTimeout
-        self.net.reset()
-        try:
-            self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-        except PWTimeout:
-            self.log("   Seitenaufruf dauert ungewöhnlich lange …", "warn")
-        except PWError as e:
-            if is_closed_error(e):
-                raise
-            msg = str(e)
-            if "interrupted by another navigation" in msg or "ERR_ABORTED" in msg:
-                return
-            raise OfferError(f"Seite konnte nicht aufgerufen werden: {msg.strip().splitlines()[0]}")
-
-    def _screenshot(self, oid):
-        try:
-            SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
-            p = SCREENSHOT_DIR / f"offer_{oid}_{datetime.now():%Y%m%d_%H%M%S}.png"
-            self.page.screenshot(path=str(p), full_page=True, timeout=10_000)
-            self.log(f"   Screenshot gespeichert: {p}")
-        except Exception:
-            pass
-
-    @staticmethod
-    def _fields(keys):
-        return [f for f in IMAGE_FIELDS if f.key in keys]
-
-    # ---------------------------------------------------------------- Login
-    def _wait_for_login(self, url=None):
-        self.log("✗ NICHT EINGELOGGT. Bitte im geöffneten Chrome-Fenster im Backend einloggen – "
-                 "das Skript wartet und macht danach automatisch weiter.", "error")
-        self.status("Nicht eingeloggt – bitte im Chrome-Fenster einloggen. Das Skript wartet …", "error")
-        self.out.put(("attention",))
-        try:
-            self.page.bring_to_front()
-        except Exception:
-            pass
-        away = 0
-        last_check = time.monotonic()
-        while away < 3:                       # 3 s lang keine Login-Seite mehr = eingeloggt
-            self._check_stop()
-            self.page.wait_for_timeout(1000)
-            st = self._state()
-            if st is None or self._on_login_page(st):
-                away = 0
-                # Vielleicht wurde in einem anderen Tab eingeloggt: ab und zu neu laden –
-                # aber nur, wenn in diesem Login-Formular gerade niemand tippt.
-                if url and time.monotonic() - last_check > 10 and self._eval(JS_LOGIN_IN_USE) is False:
-                    last_check = time.monotonic()
-                    self._goto(url)
-            else:
-                away += 1
-        self.log("Login erkannt ✓ – es geht weiter.", "ok")
-        self.status("Eingeloggt ✓ – Bearbeitung läuft …", "ok")
-
-    # ---------------------------------------------------------------- Offer öffnen
-    def _wait_for_editor(self, oid, timeout=LOAD_TIMEOUT, allow_stop=True):
-        """Wartet, bis der Reiter „Featured Images“ sichtbar ist, klickt ihn sofort an (ohne auf
-        das Laden der General-Seite zu warten) und meldet „editor“, sobald die Offer-Daten da sind."""
-        end = time.monotonic() + timeout
-        st = None
-        err_since = None
-        last_click = 0.0
-        while time.monotonic() < end:
-            if allow_stop:
-                self._check_stop()
-            cur = self._state()
-            if cur is not None:
-                st = cur
-                if self._on_login_page(cur):
-                    return "login", cur
-                if cur.get("tab") and not cur.get("tab_active") and time.monotonic() - last_click > 1.0:
-                    self._eval(JS_CLICK_TAB, TAB_NAME)          # sofort zu „Featured Images“
-                    last_click = time.monotonic()
-                h = cur.get("header")
-                if h and h.get("id") == str(oid) and h.get("name") and cur.get("tab_active"):
-                    return "editor", cur
-                snack = cur.get("snack") or ""
-                if snack and ERROR_RE.search(snack):
-                    err_since = err_since or time.monotonic()
-                    if time.monotonic() - err_since > 3:
-                        return "error", cur
-                else:
-                    err_since = None
-            self.page.wait_for_timeout(150)
-        return "timeout", st
-
-    def _open_editor(self, oid, allow_stop=True) -> str:
-        """Öffnet die Bearbeitungsseite (wartet ggf. auf den Login). Gibt den Offer-Namen zurück."""
-        url = self.base_url + EDIT_PATH.format(id=oid)
-        tries = 0
+    # ---------------------------------------------------------------- Hauptschleife
+    def run(self):
         while True:
-            if allow_stop:
-                self._check_stop()
-            self._goto(url)
-            state, st = self._wait_for_editor(oid, allow_stop=allow_stop)
-            if state == "editor":
-                return st["header"]["name"]
-            if state == "login":
-                self._wait_for_login(url)
-                continue
-            if state == "error":
-                raise OfferError(f"Backend meldet: {st.get('snack')}")
-            tries += 1
-            if tries >= 2:
-                h = (st or {}).get("header") or {}
-                if h.get("id") == str(oid) and not h.get("name"):
-                    raise OfferError("Offer-Daten wurden nicht geladen – gibt es diese ID?")
-                if h.get("id") and h.get("id") != str(oid):
-                    raise OfferError(f"Es wurde ein anderes Offer angezeigt (# {h.get('id')}).")
-                raise OfferError("Bearbeitungsseite wurde nicht geladen (Zeitüberschreitung).")
-            self.log("   Seite lädt nicht vollständig – neuer Versuch …", "warn")
-
-    def _find_fields(self, keys, timeout=15.0) -> dict:
-        arg = [{"key": f.key, "label": f.label} for f in self._fields(keys)]
-        end = time.monotonic() + timeout
-        res = None
-        while True:
-            res = self._eval(JS_FIND_FIELDS, arg)
-            if res and all((res.get(k) or {}).get("ok") for k in keys):
-                return res
-            if time.monotonic() > end:
+            item = self.jobs.get()
+            if item is None:
                 break
-            self.page.wait_for_timeout(300)
-        problems = []
-        for f in self._fields(keys):
-            info = (res or {}).get(f.key) or {}
-            if info.get("ok"):
-                continue
-            if info.get("count", 0) > 1:
-                problems.append(f"„{f.label}“ (mehrdeutig)")
-            elif info.get("noInput"):
-                problems.append(f"„{f.label}“ (kein Datei-Feld)")
-            else:
-                problems.append(f"„{f.label}“")
-        raise OfferError("Bildfeld(er) nicht gefunden: " + ", ".join(problems))
+            kind, kwargs = item
+            result = None
+            try:
+                if kind == "login":
+                    result = self._job_login(**kwargs)
+                elif kind == "logout":
+                    self.api.forget()
+                    self.out.put(("login_state", None, "", ""))
+                    result = True
+                elif kind == "batch":
+                    result = self._job_batch(**kwargs)
+            except StopRequested:
+                self.log("Abgebrochen.", "warn")
+                self.status("Abgebrochen.", "warn")
+            except (CredError, LoginError) as e:
+                self._login_failed(e)
+            except ApiError as e:
+                self.log(f"Fehler: {e}", "error")
+                self.status(f"Fehler: {e}", "error")
+            except Exception as e:
+                self.log(f"Fehler: {e}", "error")
+                self.log(traceback.format_exc(), "debug")
+                self.status("Fehler – siehe Protokoll.", "error")
+            finally:
+                self.out.put(("job_done", kind, result))
 
-    # ---------------------------------------------------------------- Speichern
-    def _find_save_button(self):
-        loc = self.page.locator("footer").get_by_role("button", name=SAVE_BUTTON, exact=True)
-        if loc.count() == 0:
-            loc = self.page.get_by_role("button", name=SAVE_BUTTON, exact=True)
-        return loc.first if loc.count() else None
+    # ---------------------------------------------------------------- Anmeldung
+    def _login_failed(self, e):
+        self.api.forget()
+        self.log(f"✗ Nicht angemeldet: {e}", "error")
+        self.status("Nicht angemeldet – bitte E-Mail und Passwort für das Backend eingeben.", "error")
+        self.out.put(("login_state", False, "", str(e)))
+        self.out.put(("attention",))
 
-    def _handle_confirm_dialog(self) -> bool:
-        info = self._eval(JS_CONFIRM_DIALOG, CONFIRM_PATTERN)
-        if not info or not info.get("buttons"):
-            return False                            # kein Dialog (oder nur Ladeanzeige)
-        if not info.get("confirm"):
-            raise OfferError(f"Unerwarteter Dialog nach „{SAVE_BUTTON}“: {info.get('text', '')[:200]} "
-                             f"(Buttons: {', '.join(info['buttons'])})")
-        self.log(f"   Dialog „{info.get('text', '')[:100]}“ → „{info['confirm']}“", "warn")
-        self._eval(JS_CLICK_MARKED)
+    def _ensure_login(self):
+        if self.api.token:
+            return
+        self.status("Anmeldung am Backend …")
+        self.api.login()                                  # wirft CredError / LoginError / ApiError
+        self.log(f"Angemeldet als {self.api.user} ✓", "ok")
+        self.out.put(("login_state", True, self.api.user, ""))
+
+    def _job_login(self, username=None, password=None, first_id=None):
+        if username:
+            self.status("Anmeldung wird geprüft …")
+            self.api.login(username, password)
+            where = cred_store(username, password)
+            self.log(f"Angemeldet als {self.api.user} ✓ – Zugangsdaten gespeichert ("
+                     + ("Windows-Datenschutz" if where == "dpapi" else "Schlüsselbund") + ").", "ok")
+            self.out.put(("login_state", True, self.api.user, ""))
+        else:
+            self.api.forget()                             # wirklich neu anmelden, nicht nur den Token nehmen
+            self._ensure_login()
+        if first_id:
+            d = self._get_offer(first_id)
+            self.log(f"Offer {first_id} „{offer_title(d)}“ ist erreichbar.", "ok")
+        self.status(f"Angemeldet als {self.api.user} ✓ – bereit.", "ok")
         return True
 
-    def _save(self):
-        btn = self._find_save_button()
-        if btn is None:
-            raise OfferError(f"Button „{SAVE_BUTTON}“ nicht gefunden.")
-        snack_before = (self._state() or {}).get("snack", "")
-        self.net.mark()
-        btn.evaluate("b => b.click()")     # direkter Klick: klappt auch, wenn das Fenster verdeckt ist
-        t0 = time.monotonic()
-        snack = ""
-        dialog_ok_until = t0 + 8           # Bestätigungsdialoge nur kurz nach dem Klick beachten
-        while True:
-            self.page.wait_for_timeout(200)
-            now = time.monotonic()
-            if now < dialog_ok_until and self._handle_confirm_dialog():
-                dialog_ok_until = 0        # nur einmal bestätigen (Dialog schließt sich animiert)
-            s = (self._state() or {}).get("snack", "")
-            if s and s != snack_before:
-                snack = s
-            started = self.net.started > 0                  # Upload/Speichern wurde gesendet
-            quiet = self.net.quiet_for(writes_only=True)    # … und ist abgeschlossen
-            if snack and ERROR_RE.search(snack) and quiet >= 0.7:
-                break
-            if started and quiet >= 0.7 and (snack or quiet >= 3.0):
-                break
-            if not started and now - t0 > 30:
-                hints = self._eval(JS_VALIDATION) or []
-                raise OfferError(f"Nach Klick auf „{SAVE_BUTTON}“ wurde nichts gespeichert"
-                                 + (" – das Formular meldet: " + "; ".join(hints) if hints
-                                    else " (evtl. ist ein Pflichtfeld leer)."))
-            if now - t0 > SAVE_TIMEOUT:
-                raise OfferError("Speichern dauert zu lange (Zeitüberschreitung) – bitte im Backend prüfen.")
-        failures = list(self.net.failures)
-        self.net.unmark()
-        return snack, failures
+    # ---------------------------------------------------------------- Offer lesen und speichern
+    def _get_offer(self, oid) -> dict:
+        try:
+            d = unwrap(self.api.call("GET", OFFER_GET.format(id=oid)))
+        except ApiError as e:
+            if e.status in (400, 404):
+                raise OfferError(f"Offer nicht gefunden ({e})") from None
+            if e.status == 403:
+                raise OfferError("Keine Berechtigung, dieses Offer zu lesen (HTTP 403).") from None
+            raise
+        if not isinstance(d, dict) or str(d.get("id")) != str(oid):
+            raise OfferError("Unerwartete Antwort beim Lesen des Offers.")
+        return d
 
-    # ---------------------------------------------------------------- Bilder setzen & hochladen
-    def _set_file(self, f, path):
-        """Datei ins Feld setzen – ohne auf andere Uploads zu warten."""
-        for attempt in (1, 2):
-            self._find_fields([f.key], timeout=5)                 # Feld frisch markieren
+    def _validate(self, oid, original, data):
+        """Prüfung durch den Server, ohne zu speichern → (ok: bool|None, Meldung)."""
+        for tpl in OFFER_VALIDATE:
             try:
-                self.page.set_input_files(f'[data-bildtausch="{f.key}"]', path, timeout=5000)
-                break
-            except Exception as e:
-                if is_closed_error(e) or attempt == 2:
-                    raise
-                # Feld gerade gesperrt (z. B. während eines anderen Uploads): Uploads abwarten, nochmal
-                self._wait_quiet(0.3, UPLOAD_TIMEOUT, writes_only=True)
-        self.log(f"   {f.label}  ←  {Path(path).name}")
+                res = self.api.call("POST", tpl.format(id=oid), {"original": original, "data": data}, retry=False)
+            except ApiError as e:
+                if e.status in (404, 405):
+                    continue
+                if e.status in (400, 409, 422):
+                    return False, server_message(e.data) or str(e)
+                if e.status is None or e.status >= 500:
+                    return None, f"Server-Prüfung nicht möglich ({e})"
+                raise
+            errs = res.get("errors") or res.get("violations") if isinstance(res, dict) else None
+            return (False, server_message(res)) if errs else (True, "")
+        return None, "Prüfadresse nicht verfügbar"
 
-    def _wait_uploads(self, oid, keys, sig_before) -> list:
-        """Lädt die Seite die Bilder schon beim Auswählen hoch, wird hier EINMAL gewartet, bis
-        alle Uploads fertig sind und die neuen Bilder erscheinen. Gibt Upload-Fehler zurück."""
+    def _upload(self, path, f: ImageField) -> str:
+        key = (str(path), f.api)
+        if key in self.uploads:
+            return self.uploads[key]
+        p = Path(path)
+        mime = image_type(p)
+        if not mime:
+            raise OfferError(f"{p.name} ist kein JPG-, PNG- oder SVG-Bild.")
         t0 = time.monotonic()
-        while self.net.started == 0 and time.monotonic() - t0 < 1.0:
-            self.page.wait_for_timeout(100)
-        if self.net.started == 0:
-            return []                          # diese Seite lädt erst beim „Update“ hoch
-        self.status(f"Offer {oid}: Bilder werden hochgeladen …")
-        if not self._wait_quiet(0.4, UPLOAD_TIMEOUT, writes_only=True):
-            raise OfferError("Bild-Upload dauert zu lange (Zeitüberschreitung).")
-        failures = list(self.net.failures)
-        arg = [{"key": f.key, "label": f.label} for f in self._fields(keys)]
-        t_up = time.monotonic()
-        appeared = 0
-        while True:                            # neue Bilder erscheinen lassen
-            cur = self._eval(JS_FIND_FIELDS, arg) or {}
-            appeared = sum(1 for k in keys
-                           if (cur.get(k) or {}).get("ok") and cur[k].get("sig", "") != sig_before[k])
-            waited = time.monotonic() - t_up
-            if (appeared == len(keys) or (appeared == 0 and waited > 3)
-                    or (failures and waited > 3) or waited > APPEAR_MAX):
-                break
-            self.page.wait_for_timeout(200)
-        shown = " und angezeigt" if appeared == len(keys) else ""
-        self.log(f"   Bilder hochgeladen{shown} ({time.monotonic() - t0:.1f} s)")
-        for fail in failures:
-            self.log(f"   ✗ Upload-Fehler: {fail}", "warn")
-        return failures
+        try:
+            res = self.api.call("POST", UPLOAD_PATH, fields={"entityName": UPLOAD_ENTITY, "fieldName": f.api},
+                                files={"file": (upload_name(p, mime), p.read_bytes(), mime)}, timeout=UPLOAD_TIMEOUT)
+        except ApiError as e:
+            if e.status is None:
+                raise
+            raise OfferError(f"Upload von {p.name} fehlgeschlagen ({e})") from None
+        new = res.get("file") if isinstance(res, dict) else None
+        if not isinstance(new, str) or not has_image(new):
+            raise OfferError(f"Upload von {p.name}: unerwartete Antwort ({server_message(res) or 'leer'})")
+        self.uploads[key] = new
+        self.log(f"   ↑ {p.name} hochgeladen für {f.label} ({time.monotonic() - t0:.1f} s)")
+        return new
+
+    def _patch(self, oid, original, changes):
+        """Speichern. Hat jemand das Offer gerade geändert (Konflikt), einmal frisch lesen und neu aufsetzen.
+        → (Stand vor dem Speichern, Sicherungsdatei, Verbindung unterbrochen?)"""
+        for attempt in (1, 2):
+            backup = backup_offer(oid, original)
+            try:
+                self.api.call("PATCH", OFFER_PATCH, {"original": original, "data": build_data(original, changes)},
+                              retry=False)
+                return original, backup, False
+            except ApiError as e:
+                if e.status is None:
+                    # Unklar, ob gespeichert wurde – die Kontrolle danach entscheidet
+                    self.log(f"   Verbindung beim Speichern unterbrochen ({e}) – prüfe, ob es gespeichert ist …", "warn")
+                    return original, backup, True
+                msg = server_message(e.data) or str(e)
+                if e.status == 400 and re.search(r"cannot receive your updates|has updated the form", msg, re.I) \
+                        and attempt == 1:
+                    self.log("   Das Offer wurde gerade von jemand anderem geändert – lese es neu …", "warn")
+                    original = self._get_offer(oid)
+                    continue
+                if e.status == 403:
+                    raise OfferError("Keine Berechtigung, Offers zu speichern (HTTP 403).") from None
+                raise OfferError(f"Backend hat das Speichern abgelehnt: {msg}") from None
+        raise OfferError("Speichern nicht möglich (Konflikt).")
 
     # ---------------------------------------------------------------- ein Offer
-    @staticmethod
-    def _is_replaced(old, new, path):
-        """'neu' = neue Bild-URL, 'gleich' = URL enthält schon den Hash dieser Datei, sonst None."""
-        if new and new != old:
-            return "neu"
-        if new and md5_of(path) in new:
-            return "gleich"
-        return None
-
     def _process_offer(self, oid, files: dict, dry_run: bool, only_if_present=()) -> OfferResult:
-        name = self._open_editor(oid)            # steht danach schon auf „Featured Images“
-        self.log(f"   Geöffnet: „{name}“")
-        keys = list(files)
-        fields = self._find_fields(keys)
-        before = {k: (fields.get(k) or {}).get("href") for k in keys}
+        original = self._get_offer(oid)
+        name = offer_title(original)
+        self.log(f"   Gelesen: „{name}“")
+        fields = [f for f in IMAGE_FIELDS if f.key in files]
+        missing = [f for f in fields if f.api not in original]
+        if missing:
+            present = sorted(k for k in original if k.lower().startswith("image"))
+            raise OfferError("Bildfeld(er) nicht im Offer gefunden: "
+                             + ", ".join(f"„{f.label}“ ({f.api})" for f in missing)
+                             + (f". Vorhanden: {', '.join(present)}" if present else ""))
 
         # „Feature T4 EN“ mit übernommenem T4-Bild nur ersetzen, wo das Offer dort schon ein Bild hat
-        skipped = [k for k in keys if k in only_if_present and not before[k]]
-        for k in skipped:
-            self.log(f"   {FIELD_BY_KEY[k].label}: hat kein Bild – "
-                     f"{'würde übersprungen' if dry_run else 'übersprungen'}")
-        keys = [k for k in keys if k not in skipped]
-        note = f" ({', '.join(FIELD_BY_KEY[k].label for k in skipped)} leer – übersprungen)" if skipped else ""
+        skipped = [f for f in fields if f.key in only_if_present and not has_image(original.get(f.api))]
+        for f in skipped:
+            self.log(f"   {f.label}: hat kein Bild – {'würde übersprungen' if dry_run else 'übersprungen'}")
+        fields = [f for f in fields if f not in skipped]
+        note = f" ({', '.join(f.label for f in skipped)} leer – übersprungen)" if skipped else ""
 
         if dry_run:
-            for f in self._fields(keys):
-                self.log(f"   {f.label}: aktuell {file_part(before[f.key])}")
-            if self._find_save_button() is None:
-                raise OfferError(f"Button „{SAVE_BUTTON}“ nicht gefunden.")
-            self.log("   ✓ Alle Felder gefunden – Testlauf, nichts geändert.", "ok")
+            for f in fields:
+                self.log(f"   {f.label}: aktuell {file_part(original.get(f.api))}  ←  {Path(files[f.key]).name}")
+            ok, msg = self._validate(oid, original, build_data(original, {}))
+            if ok is False:
+                raise OfferError(f"Der Server würde das Speichern ablehnen: {msg}")
+            if ok is None:
+                self.log(f"   Hinweis: {msg}", "warn")
+            self.log("   ✓ Alle Felder gefunden" + (", Server-Prüfung ok" if ok else "")
+                     + " – Testlauf, nichts geändert.", "ok")
             return OfferResult(oid, name, True, "Testlauf: alle Felder gefunden" + note)
-        if not keys:
+        if not fields:
             return OfferResult(oid, name, True, "nichts zu ersetzen" + note)
 
-        # 1) Alle Dateien sofort nacheinander in die Felder setzen – lädt die Seite schon beim
-        #    Auswählen hoch, laufen die Uploads so parallel. Dann EINMAL warten, bis alle fertig
-        #    sind und die neuen Bilder erscheinen.
-        sig_before = {k: (fields.get(k) or {}).get("sig", "") for k in keys}
-        self.net.mark()                                  # Uploads ab hier mitzählen
-        for f in self._fields(keys):
-            self._set_file(f, files[f.key])
-        upload_failures = self._wait_uploads(oid, keys, sig_before)
-
-        # 2) optional zusätzlich aufs Fertigladen der ganzen Seite warten (Standard: aus)
-        if PAGE_LOAD_MAX > 0 and self.net.quiet_for() < 0.3:
-            self.status(f"Offer {oid}: Seite lädt noch – warte vor dem Speichern …")
-            self._wait_quiet(0.3, PAGE_LOAD_MAX)
-        self.status(f"Offer {oid}: speichere …")
-        snack, failures = self._save()
-        snack_is_error = bool(snack and ERROR_RE.search(snack))
-        if snack:
-            self.log(f"   Meldung des Backends: {snack}", "warn" if snack_is_error else "info")
-        if failures:
-            raise OfferError("Server meldet Fehler beim Speichern: " + "; ".join(failures[:3]))
-
-        # 3) Kontrolle: neu laden und Bild-URLs vergleichen (entscheidet auch bei unklaren Meldungen)
-        self.status(f"Offer {oid}: prüfe …")
-        try:
-            self._open_editor(oid, allow_stop=False)    # Kontrolle auch nach „Stopp“ noch abschließen
-            after = self._find_fields(keys)
-            if not all(self._is_replaced(before[k], (after.get(k) or {}).get("href"), files[k]) for k in keys):
-                self._wait_quiet(0.5, RECHECK_MAX)        # evtl. lädt die Seite noch – nochmal schauen
-                after = self._find_fields(keys)
-        except StopRequested:
-            return OfferResult(oid, name, True, "gespeichert (Kontrolle wegen Stopp übersprungen)")
-        bad = []
-        for f in self._fields(keys):
-            new = (after.get(f.key) or {}).get("href")
-            how = self._is_replaced(before[f.key], new, files[f.key])
-            if how == "neu":
-                self.log(f"   ✓ {f.label}: ersetzt ({file_part(new)})", "ok")
-            elif how == "gleich":
+        # 1) Bilder hochladen (je Datei und Feld nur einmal pro Lauf) und vergleichen
+        self._check_stop()
+        new = {f.key: self._upload(files[f.key], f) for f in fields}
+        changes = {f.api: new[f.key] for f in fields if not same_path(original.get(f.api), new[f.key])}
+        for f in fields:
+            if f.api not in changes:
                 self.log(f"   ✓ {f.label}: war bereits dieses Bild", "ok")
+        if not changes:
+            return OfferResult(oid, name, True, "Bilder waren bereits aktuell" + note)
+
+        # 2) Speichern
+        self._check_stop()
+        self.status(f"Offer {oid}: speichere …")
+        before, backup, unsure = self._patch(oid, original, changes)
+
+        # 3) Kontrolle: frisch lesen, Bildfelder neu, alles andere gleich
+        self.status(f"Offer {oid}: prüfe …")
+        after = self._get_offer(oid)
+        bad = []
+        for f in fields:
+            if f.api not in changes:
+                continue
+            if same_path(after.get(f.api), new[f.key]):
+                self.log(f"   ✓ {f.label}: ersetzt ({file_part(new[f.key])})", "ok")
             else:
                 bad.append(f.label)
-                self.log(f"   ✗ {f.label}: NICHT ersetzt (weiterhin {file_part(new)})", "error")
+                self.log(f"   ✗ {f.label}: NICHT ersetzt (weiterhin {file_part(after.get(f.api))})", "error")
+        if bad and unsure:
+            raise OfferError("Speichern wegen Verbindungsabbruch unklar – nicht ersetzt: " + ", ".join(bad))
+        other = unexpected_changes(before, after, set(changes))
+        if other:
+            raise RunHalted(f"Beim Speichern haben sich auch andere Felder geändert: {', '.join(other)}. "
+                            f"Bitte das Offer im Backend prüfen. Stand vorher: {backup}")
         if bad:
-            what = ("Kein Bild wurde ersetzt" if len(bad) == len(keys)
-                    else f"{len(bad)} von {len(keys)} Bild(ern) nicht ersetzt: " + ", ".join(bad))
-            raise OfferError(what + (f" – Meldung: {snack}" if snack_is_error else "")
-                             + (f" – Upload-Fehler: {upload_failures[0]}" if upload_failures else ""))
-        return OfferResult(oid, name, True, f"{len(keys)} Bild(er) ersetzt" + note)
+            raise OfferError(f"{len(bad)} von {len(changes)} Bild(ern) nicht ersetzt: " + ", ".join(bad))
+        kept = len(fields) - len(changes)
+        return OfferResult(oid, name, True, f"{len(changes)} Bild(er) ersetzt"
+                           + (f", {kept} waren schon aktuell" if kept else "") + note)
 
     # ---------------------------------------------------------------- Aufträge
-    def _job_login(self, first_id=None):
-        if first_id:
-            name = self._open_editor(first_id)
-            self.log(f"Eingeloggt ✓ – Offer {first_id} „{name}“ ist erreichbar.", "ok")
-        else:
-            self._goto(self.base_url + "/")
-            self.page.wait_for_timeout(2500)
-            if self._on_login_page():
-                self._wait_for_login(self.base_url + "/")
-            self.log("Eingeloggt ✓", "ok")
-        self.status("Eingeloggt ✓ – bereit.", "ok")
-        return True
-
-    def _job_run(self, ids, files, dry_run=False, only_if_present=None):
-        if only_if_present is None:      # ohne Angabe: vorsichtig – Regel für alle markierten Felder
-            only_if_present = [k for k in files if FIELD_BY_KEY[k].only_if_present]
-        return self._job_batch([{"label": "", "ids": ids, "files": files,
-                                 "only_if_present": only_if_present}], dry_run)
+    def _check_files(self, groups):
+        for g in groups:
+            for key, path in g["files"].items():
+                p = Path(path)
+                if not p.is_file():
+                    raise OfferError(f"Bild nicht gefunden: {p}")
+                if not image_type(p):
+                    raise OfferError(f"{p.name} ({FIELD_BY_KEY[key].label}) ist kein JPG-, PNG- oder SVG-Bild.")
 
     def _job_batch(self, groups, dry_run=False):
         """Mehrere Aufträge nacheinander (z. B. ein Set je Bild, jedes mit eigenen Offer-IDs).
         groups: [{"label", "ids", "files": {key: pfad}, "only_if_present": [keys]}]"""
         total = sum(len(g["ids"]) for g in groups)
         results = []
-        mode = "TESTLAUF – nichts wird gespeichert" if dry_run else "Bilder werden ersetzt"
+        self.uploads = {}
+        mode = "TESTLAUF – nichts wird hochgeladen oder gespeichert" if dry_run else "Bilder werden ersetzt"
         if len(groups) == 1:
             self.log(f"Start: {total} Offer(s), {len(groups[0]['files'])} Bild(er) – {mode}", "head")
         else:
             self.log(f"Start: {len(groups)} Sets, {total} Offer(s) – {mode}", "head")
+        try:
+            self._check_files(groups)
+        except OfferError as e:
+            self.log(f"✗ {e}", "error")
+            self.status(f"Fehler: {e}", "error")
+            return results
+        self._ensure_login()
         stopped = False
         for g in groups:
             if len(groups) > 1 or g.get("label"):
@@ -1090,6 +951,7 @@ class BrowserWorker(threading.Thread):
                 self.out.put(("progress", i, total))
                 self.status(f"Offer {i + 1} von {total}: {oid} …")
                 self.log(f"── Offer {oid}  ({i + 1}/{total})", "head")
+                halt = None
                 try:
                     res = self._process_offer(oid, g["files"], dry_run, g.get("only_if_present") or [])
                 except StopRequested:
@@ -1099,17 +961,31 @@ class BrowserWorker(threading.Thread):
                 except OfferError as e:
                     res = OfferResult(oid, ok=False, detail=str(e))
                     self.log(f"   ✗ {e}", "error")
-                    self._screenshot(oid)
+                except RunHalted as e:
+                    res, halt = OfferResult(oid, ok=False, detail=str(e)), str(e)
+                except (CredError, LoginError) as e:
+                    res, halt = OfferResult(oid, ok=False, detail=f"Anmeldung: {e}"), None
+                    self._login_failed(e)
+                    stopped = True
+                except ApiError as e:
+                    res = OfferResult(oid, ok=False, detail=str(e))
+                    if e.status is None:
+                        halt = f"{e} – Internet/VPN prüfen und erneut starten."
+                    else:
+                        self.log(f"   ✗ {e}", "error")
                 except Exception as e:
-                    if is_closed_error(e):
-                        raise
                     res = OfferResult(oid, ok=False, detail=f"Technischer Fehler: {str(e).strip().splitlines()[0]}")
                     self.log(f"   ✗ {res.detail}", "error")
                     self.log(traceback.format_exc(), "debug")
-                    self._screenshot(oid)
                 res.group = g.get("label") or ""
                 results.append(res)
                 self.out.put(("result", asdict(res)))
+                if halt:
+                    self.log(f"LAUF ANGEHALTEN: {halt}", "error")
+                    self.out.put(("attention",))
+                    stopped = True
+                if stopped:
+                    break
             if stopped:
                 break
 
@@ -1129,18 +1005,14 @@ class BrowserWorker(threading.Thread):
         self.status(summary + ".", "warn" if (bad or skipped) else "ok")
         return results
 
+
 # =============================================================================
 # Oberfläche
 # =============================================================================
 class App:
-    def __init__(self, root: tk.Tk, base_url: str = BASE_URL, headless: bool = False,
-                 profile_dir: Path = PROFILE_DIR, chrome_path=None):
+    def __init__(self, root: tk.Tk, api_url: str = API_URL):
         self.root = root
-        self.base_url = base_url.rstrip("/")
-        self.headless = headless
-        self.profile_dir = Path(profile_dir)
-        self.chrome_override = chrome_path      # per Kommandozeile (--chrome)
-        self.chrome_setting = None              # einmal ausgewählt und gespeichert
+        self.api_url = api_url.rstrip("/")
         self.q = queue.Queue()
         self.worker = None
         self.busy = False
@@ -1149,12 +1021,15 @@ class App:
         self.found = {f.key: [] for f in IMAGE_FIELDS}
         self.manual = {}                        # key -> selbst gewählte Datei (nur für diese Sitzung)
         self._last_pick_dir = None
+        self._login_failed_msg = ""             # Anmeldung fehlgeschlagen → nach dem Vorgang Dialog öffnen
+        self._last_user = ""                    # zuletzt eingegebene E-Mail (für den erneuten Versuch)
 
-        root.title(f"Offer-Bildtausch · {urlparse(self.base_url).hostname}")
+        root.title(f"Offer-Bildtausch · {urlparse(self.api_url).hostname}")
         self._build()
         self._load_settings()
         self.scan()
         self._update_ids_info()
+        self._refresh_cred()
         self._fit_to_screen()
         root.after(100, self._poll)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -1178,6 +1053,7 @@ class App:
             default.configure(family="Segoe UI", size=10)
             tkfont.nametofont("TkTextFont").configure(family="Segoe UI", size=10)
         fam = default.actual("family")
+        self.fam = fam
         self.bg = style.lookup("TFrame", "background") or "#f0f0f0"
         self.root.configure(background=self.bg)
         style.configure("Head.TLabel", font=(fam, 15, "bold"))
@@ -1197,8 +1073,12 @@ class App:
         head = ttk.Frame(main)
         head.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         ttk.Label(head, text="Offer-Bildtausch", style="Head.TLabel").pack(side="left")
-        ttk.Label(head, text=f"Featured Images ersetzen · {urlparse(self.base_url).hostname}",
+        ttk.Label(head, text=f"Featured Images ersetzen · {urlparse(self.api_url).hostname}",
                   style="Sub.TLabel").pack(side="left", padx=(12, 0), pady=(6, 0))
+        self.btn_cred = ttk.Button(head, text="Zugangsdaten …", command=self.cred_dialog)
+        self.btn_cred.pack(side="right")
+        self.cred_lbl = ttk.Label(head, text="", style="Sub.TLabel")
+        self.cred_lbl.pack(side="right", padx=(0, 10), pady=(2, 0))
 
         # 1 · Ordner (optional)
         s1 = ttk.LabelFrame(main, text=" 1 · Bilder-Ordner (optional) ", padding=(10, 6, 10, 8))
@@ -1269,14 +1149,13 @@ class App:
         self.dry_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(s4, text="Nur prüfen (Testlauf, speichert nichts)",
                         variable=self.dry_var).grid(row=0, column=2, sticky="w", padx=(16, 0))
-        self.btn_login = ttk.Button(s4, text="Chrome öffnen / Login prüfen", command=self.check_login)
+        self.btn_login = ttk.Button(s4, text="Anmeldung prüfen", command=self.check_login)
         self.btn_login.grid(row=0, column=4, sticky="e")
 
         # Fortschritt & Status
         self.pb = ttk.Progressbar(main, mode="determinate")
         self.pb.grid(row=6, column=0, sticky="ew", pady=(10, 4))
-        self.status_lbl = tk.Label(main, text="Bereit. „Start“ öffnet ein normales Chrome (eigenes Profil – beim "
-                                              "ersten Mal dort einloggen).", anchor="w", padx=8, pady=5,
+        self.status_lbl = tk.Label(main, text="Bereit.", anchor="w", padx=8, pady=5,
                                    bg=self.bg, fg="#1f2933", font=(fam, 10, "bold"), justify="left",
                                    wraplength=860)
         self.status_lbl.grid(row=7, column=0, sticky="ew")
@@ -1291,10 +1170,93 @@ class App:
         self.log_txt.tag_configure("error", foreground="#c62828")
         self.log_txt.tag_configure("head", font=(mono[0], mono[1], "bold"))
 
-        foot = ttk.Label(main, text=f"Protokoll & Fehler-Screenshots: {APP_DIR}", style="Sub.TLabel",
-                         cursor="hand2")
+        foot = ttk.Label(main, text=f"Protokoll & Sicherungen (Stand vor dem Speichern): {APP_DIR}",
+                         style="Sub.TLabel", cursor="hand2")
         foot.grid(row=9, column=0, sticky="w", pady=(6, 0))
         foot.bind("<Button-1>", lambda e: open_folder(APP_DIR))
+
+    # ---------------------------------------------------------------- Zugangsdaten
+    def _refresh_cred(self):
+        info = cred_info()
+        if info["stored"]:
+            self.cred_lbl.configure(text=f"Angemeldet wird als {info['user']}", foreground="#1b7f3b")
+            if not self.busy:
+                self._status("Bereit.")
+        else:
+            self.cred_lbl.configure(text="Keine Zugangsdaten hinterlegt", foreground="#c62828")
+            if not self.busy:
+                self._status("Bitte zuerst über „Zugangsdaten …“ E-Mail und Passwort für admin.vorteile.net "
+                             "hinterlegen (einmalig).", "warn")
+        return info
+
+    def cred_dialog(self):
+        if self.busy:
+            return
+        info = cred_info()
+        win = tk.Toplevel(self.root)
+        win.title("Zugang zum Backend")
+        win.transient(self.root)
+        win.resizable(False, False)
+        frm = ttk.Frame(win, padding=(18, 14, 18, 12))
+        frm.pack(fill="both", expand=True)
+        frm.columnconfigure(1, weight=1)
+        ttk.Label(frm, text="E-Mail und Passwort wie bei admin.vorteile.net.", font=(self.fam, 10, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(frm, text=CRED_HINT, style="Sub.TLabel", wraplength=400, justify="left").grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(2, 10))
+        if info.get("error"):
+            ttk.Label(frm, text=info["error"], foreground="#c62828", wraplength=400, justify="left").grid(
+                row=2, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        user_var, pw_var = tk.StringVar(value=self._last_user or info.get("user") or ""), tk.StringVar()
+        ttk.Label(frm, text="E-Mail").grid(row=3, column=0, sticky="w", padx=(0, 10))
+        e_user = ttk.Entry(frm, textvariable=user_var, width=38)
+        e_user.grid(row=3, column=1, sticky="ew", pady=2)
+        ttk.Label(frm, text="Passwort").grid(row=4, column=0, sticky="w", padx=(0, 10))
+        e_pw = ttk.Entry(frm, textvariable=pw_var, show="•", width=38)
+        e_pw.grid(row=4, column=1, sticky="ew", pady=2)
+        btns = ttk.Frame(frm)
+        btns.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+
+        def ok(_e=None):
+            u, p = user_var.get().strip(), pw_var.get()
+            if not u or not p:
+                messagebox.showerror("Zugangsdaten", "Bitte E-Mail und Passwort eingeben.", parent=win)
+                return
+            pw_var.set("")
+            self._last_user = u
+            win.destroy()
+            self._login(username=u, password=p)
+
+        def remove():
+            if messagebox.askyesno("Zugang entfernen", "Gespeicherte Zugangsdaten von diesem PC löschen?",
+                                   parent=win):
+                cred_delete()
+                if self.worker and self.worker.is_alive():
+                    self.worker.submit("logout")
+                win.destroy()
+                self._refresh_cred()
+                self._log("Gespeicherte Zugangsdaten gelöscht.", "warn")
+
+        ttk.Button(btns, text="Anmelden & speichern", style="Start.TButton", command=ok).pack(side="right")
+        ttk.Button(btns, text="Abbrechen", command=win.destroy).pack(side="right", padx=(0, 8))
+        if info["stored"] and info.get("source") in ("dpapi", "keyring"):
+            ttk.Button(btns, text="Zugang entfernen", command=remove).pack(side="left")
+        win.bind("<Return>", ok)
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - win.winfo_reqheight()) // 3)
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        (e_pw if user_var.get() else e_user).focus_set()
+        win.grab_set()
+
+    def _login(self, **kwargs):
+        if self.busy:
+            return
+        self._ensure_worker()
+        self._set_busy(True)
+        self._status("Anmeldung wird geprüft …")
+        self.worker.submit("login", **kwargs)
 
     # ---------------------------------------------------------------- Eingaben
     def _folder(self):
@@ -1391,7 +1353,7 @@ class App:
             r["clear"].state(["!disabled"] if f.key in self.manual else ["disabled"])
 
     def pick_file(self, key):
-        f = next(x for x in IMAGE_FIELDS if x.key == key)
+        f = FIELD_BY_KEY[key]
         start = self._last_pick_dir or self._folder() or Path.home()
         p = filedialog.askopenfilename(
             parent=self.root, title=f"Bild für „{f.label}“ wählen", initialdir=str(start),
@@ -1435,43 +1397,24 @@ class App:
             self.ids_info.configure(text=f"{len(ids)} ID(s) erkannt: {shown}")
 
     # ---------------------------------------------------------------- Aktionen
-    def _resolve_chrome(self):
-        path = find_chrome(self.chrome_override or self.chrome_setting)
-        if path:
-            return path
-        messagebox.showinfo("Chrome nicht gefunden", "Google Chrome wurde nicht automatisch gefunden.\n"
-                            "Bitte im nächsten Fenster das Chrome-Programm (chrome.exe) auswählen.",
-                            parent=self.root)
-        types = ([("Chrome", "chrome.exe msedge.exe"), ("Programme", "*.exe")] if sys.platform == "win32"
-                 else [("Alle Dateien", "*")])
-        p = filedialog.askopenfilename(parent=self.root, title="chrome.exe auswählen", filetypes=types)
-        if p and Path(p).is_file():
-            self.chrome_setting = p
-            self._save_settings()
-            return p
-        return None
-
-    def _ensure_worker(self) -> bool:
-        chrome = self._resolve_chrome()
-        if not chrome:
-            messagebox.showerror("Chrome fehlt", "Ohne Google Chrome kann das Tool nicht arbeiten.",
-                                 parent=self.root)
-            return False
+    def _ensure_worker(self):
         if self.worker is None or not self.worker.is_alive():
-            self.worker = BrowserWorker(self.q, self.base_url, self.headless, self.profile_dir, chrome)
+            self.worker = ApiWorker(self.q, self.api_url)
             self.worker.start()
-        else:
-            self.worker.chrome_path = chrome
-        return True
 
     def _set_busy(self, busy: bool):
         self.busy = busy
-        for b in (self.btn_start, self.btn_login):
+        for b in (self.btn_start, self.btn_login, self.btn_cred):
             b.state(["disabled"] if busy else ["!disabled"])
         self.btn_stop.state(["!disabled"] if busy else ["disabled"])
 
     def start(self):
         if self.busy:
+            return
+        if not cred_info()["stored"]:
+            messagebox.showinfo("Zugangsdaten", "Bitte zuerst E-Mail und Passwort für admin.vorteile.net "
+                                "hinterlegen.", parent=self.root)
+            self.cred_dialog()
             return
         for k, p in list(self.manual.items()):          # inzwischen gelöschte Dateien entfernen
             if not p.is_file():
@@ -1506,22 +1449,21 @@ class App:
         if not messagebox.askyesno("Start bestätigen", msg, parent=self.root):
             return
         self._save_settings()
-        if not self._ensure_worker():
-            return
+        self._ensure_worker()
         self.last_dry = dry
         self.pb.configure(maximum=len(ids), value=0)
         self._set_busy(True)
-        self.worker.submit("run", ids=ids, files=files, dry_run=dry, only_if_present=cond)
+        self.worker.submit("batch", groups=[{"label": "", "ids": ids, "files": files, "only_if_present": cond}],
+                           dry_run=dry)
 
     def check_login(self):
         if self.busy:
             return
-        ids = self._ids()
-        if not self._ensure_worker():
+        if not cred_info()["stored"]:
+            self.cred_dialog()
             return
-        self._set_busy(True)
-        self._status("Chrome wird geöffnet …")
-        self.worker.submit("login", first_id=ids[0] if ids else None)
+        ids = self._ids()
+        self._login(first_id=ids[0] if ids else None)
 
     def stop(self):
         if self.worker and self.busy:
@@ -1543,6 +1485,8 @@ class App:
                     self.pb.configure(maximum=max(1, msg[2]), value=msg[1])
                 elif kind == "attention":
                     self.root.bell()
+                elif kind == "login_state":
+                    self._login_failed_msg = msg[3] if msg[1] is False else ""
                 elif kind == "job_done":
                     self._job_done(msg[1], msg[2])
         except queue.Empty:
@@ -1551,7 +1495,20 @@ class App:
 
     def _job_done(self, kind, result):
         self._set_busy(False)
-        if kind != "run" or not result:
+        if self._login_failed_msg:
+            msg, self._login_failed_msg = self._login_failed_msg, ""
+            self._refresh_cred()
+            self._status("Nicht angemeldet – bitte E-Mail und Passwort prüfen.", "error")
+            messagebox.showerror("Anmeldung", msg, parent=self.root)
+            self.cred_dialog()
+            return
+        if kind in ("login", "logout"):
+            info = cred_info()
+            self.cred_lbl.configure(text=f"Angemeldet wird als {info['user']}" if info["stored"]
+                                    else "Keine Zugangsdaten hinterlegt",
+                                    foreground="#1b7f3b" if info["stored"] else "#c62828")
+            return
+        if kind != "batch" or not result:
             return
         good = [r for r in result if r.ok]
         bad = [r for r in result if not r.ok]
@@ -1572,17 +1529,11 @@ class App:
         self.status_lbl.configure(text=text, bg=bg, fg=fg)
 
     def _log(self, text, level="info"):
-        now = datetime.now()
-        try:
-            APP_DIR.mkdir(parents=True, exist_ok=True)
-            with open(LOG_FILE, "a", encoding="utf-8") as fh:
-                fh.write(f"{now:%Y-%m-%d %H:%M:%S}  {text}\n")
-        except OSError:
-            pass
+        write_log(text)
         if level == "debug":            # technische Details nur in die Datei
             return
         self.log_txt.configure(state="normal")
-        self.log_txt.insert("end", f"{now:%H:%M:%S}  {text}\n", (level,))
+        self.log_txt.insert("end", f"{datetime.now():%H:%M:%S}  {text}\n", (level,))
         self.log_txt.see("end")
         self.log_txt.configure(state="disabled")
 
@@ -1597,7 +1548,6 @@ class App:
         self.ids_text.edit_modified(False)
         for f in IMAGE_FIELDS:
             self.rows[f.key]["var"].set(bool(data.get("fields", {}).get(f.key, True)))
-        self.chrome_setting = data.get("chrome") or None
 
     def _save_settings(self):
         data = {
@@ -1605,7 +1555,6 @@ class App:
             "ids": self.ids_text.get("1.0", "end").strip(),
             "fields": {k: (r["var"].get() if not r["cb"].instate(["disabled"]) else True)
                        for k, r in self.rows.items()},
-            "chrome": self.chrome_setting or "",
         }
         try:
             APP_DIR.mkdir(parents=True, exist_ok=True)
@@ -1627,7 +1576,6 @@ class App:
 # =============================================================================
 # Dienst-Modus: Steuerung aus dem Banner-Set-Generator (Browser)
 # =============================================================================
-APP_VERSION = "2.0"
 SERVER_PORT = 47815                   # muss zum Banner-Set-Generator passen
 PROTOCOL = "bsg-bildtausch"           # Link, mit dem der Browser den Dienst starten kann
 TRANSFER_DIR = APP_DIR / "uebergabe"  # vom Browser übergebene Bilder (je Lauf ein Ordner)
@@ -1649,15 +1597,11 @@ def safe_name(name: str) -> str:
 
 
 class Bridge:
-    """Nimmt Aufträge aus dem Browser an und reicht sie an den BrowserWorker weiter.
+    """Nimmt Aufträge aus dem Browser an und reicht sie an den ApiWorker weiter.
     Der Browser holt Status, Fortschritt, Protokoll und Ergebnisse regelmäßig ab."""
 
-    def __init__(self, base_url=BASE_URL, headless=False, profile_dir=PROFILE_DIR, chrome_path=None,
-                 port=SERVER_PORT):
-        self.base_url = base_url.rstrip("/")
-        self.headless = headless
-        self.profile_dir = Path(profile_dir)
-        self.chrome_override = chrome_path
+    def __init__(self, api_url=API_URL, port=SERVER_PORT):
+        self.api_url = api_url.rstrip("/")
         self.port = port
         self.q = queue.Queue()
         self.worker = None
@@ -1672,27 +1616,12 @@ class Bridge:
         self.results = []
         self.summary = None
         self.batch_dir = None
+        self.login_ok = None             # Ergebnis der letzten Anmeldung: True / False / None (noch keine)
+        self.login_msg = ""
         self.httpd = None
         self.started = time.time()
-        self.settings = self._load_settings()
         threading.Thread(target=self._collect, daemon=True, name="bridge-collector").start()
         self._cleanup_transfers()
-
-    # ---------------------------------------------------------------- Einstellungen (geteilt mit dem Fenster-Modus)
-    def _load_settings(self):
-        try:
-            return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-
-    def _save_settings(self):
-        try:
-            APP_DIR.mkdir(parents=True, exist_ok=True)
-            data = self._load_settings()
-            data.update({k: v for k, v in self.settings.items() if k == "chrome"})
-            SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        except OSError:
-            pass
 
     def _cleanup_transfers(self):
         try:
@@ -1713,16 +1642,8 @@ class Bridge:
             del self.events[:drop]
             self.ev_base += drop
 
-    def _write_log(self, text):
-        try:
-            APP_DIR.mkdir(parents=True, exist_ok=True)
-            with open(LOG_FILE, "a", encoding="utf-8") as fh:
-                fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  {text}\n")
-        except OSError:
-            pass
-
     def log(self, text, level="info"):
-        self._write_log(text)
+        write_log(text)
         if level != "debug":
             with self.lock:
                 self._add("log", text, level)
@@ -1741,67 +1662,70 @@ class Bridge:
                 elif kind == "progress":
                     self.progress = {"value": msg[1], "max": msg[2]}
                 elif kind == "attention":
-                    self._add("attention", "Bitte im Chrome-Fenster des Tools einloggen.", "error")
+                    self._add("attention", "", "error")
+                elif kind == "login_state":
+                    self.login_ok, self.login_msg = msg[1], msg[3] or ""
                 elif kind == "result":
                     self.results.append(msg[1])
                     self._add("result", "", "ok" if msg[1].get("ok") else "error", result=msg[1])
                 elif kind == "job_done":
                     self.busy = False
-                    if msg[1] == "run" or msg[1] == "batch":
+                    if msg[1] == "batch":
                         res = msg[2] or []
                         good = sum(1 for r in res if r.ok)
                         self.summary = {"total": self.progress.get("max", len(res)), "done": len(res),
                                         "ok": good, "failed": len(res) - good, "dry": self.dry}
-                    if msg[1] == "fatal":
-                        self.worker = None
-                    self._add("done", msg[1], "info", summary=self.summary if msg[1] in ("run", "batch") else None)
+                    self._add("done", msg[1], "info", summary=self.summary if msg[1] == "batch" else None)
                     self.job = None
 
-    # ---------------------------------------------------------------- Browser-Steuerung
-    def chrome(self):
-        return find_chrome(self.chrome_override or self.settings.get("chrome"))
-
+    # ---------------------------------------------------------------- Worker
     def _ensure_worker(self):
-        exe = self.chrome()
-        if not exe:
-            raise BridgeError("Google Chrome wurde nicht gefunden. Bitte im Browser-Fenster den Pfad zu "
-                              "chrome.exe angeben.", 409)
         if self.worker is None or not self.worker.is_alive():
-            self.worker = BrowserWorker(self.q, self.base_url, self.headless, self.profile_dir, exe)
+            self.worker = ApiWorker(self.q, self.api_url)
             self.worker.start()
-        else:
-            self.worker.chrome_path = exe
 
     def _begin(self, job):
         with self.lock:
             if self.busy:
                 raise BridgeError("Es läuft bereits ein Vorgang – bitte warten oder „Stopp“.", 409)
             self.busy, self.job = True, job
+        try:
+            self._ensure_worker()
+        except Exception:
+            with self.lock:
+                self.busy, self.job = False, None
+            raise
+
+    def login_public(self) -> dict:
+        info = cred_info()
+        return {"stored": info["stored"], "user": info["user"], "error": info["error"],
+                "ok": self.login_ok, "message": self.login_msg}
 
     # ---------------------------------------------------------------- API-Funktionen
     def info(self):
-        exe = self.chrome()
+        login = self.login_public()
         with self.lock:
             return {
-                "app": "offer-bildtausch", "version": APP_VERSION, "base_url": self.base_url,
-                "host": urlparse(self.base_url).hostname, "busy": self.busy, "job": self.job, "dry": self.dry,
+                "app": "offer-bildtausch", "version": APP_VERSION, "mode": "api",
+                "base_url": ADMIN_URL, "api_url": self.api_url, "host": urlparse(self.api_url).hostname,
+                "busy": self.busy, "job": self.job, "dry": self.dry,
                 "status": self.status, "progress": self.progress, "results": list(self.results),
-                "summary": self.summary, "next": self.ev_base + len(self.events),
-                "fields": [{"key": f.key, "label": f.label, "file": f.file, "follows": f.follows,
+                "summary": self.summary, "next": self.ev_base + len(self.events), "login": login,
+                "fields": [{"key": f.key, "label": f.label, "file": f.file, "api": f.api, "follows": f.follows,
                             "only_if_present": f.only_if_present} for f in IMAGE_FIELDS],
                 "exts": list(IMAGE_EXTS),
-                "chrome": {"found": bool(exe), "path": exe or "", "custom": self.settings.get("chrome", "")},
-                "dirs": {"app": str(APP_DIR), "screens": str(SCREENSHOT_DIR), "log": str(LOG_FILE),
+                "dirs": {"app": str(APP_DIR), "backup": str(BACKUP_DIR), "log": str(LOG_FILE),
                          "batch": str(self.batch_dir) if self.batch_dir else ""},
                 "pid": os.getpid(), "uptime": int(time.time() - self.started),
             }
 
     def events_since(self, since):
+        login = self.login_public()
         with self.lock:
             start = max(0, since - self.ev_base)
             return {"events": self.events[start:], "next": self.ev_base + len(self.events), "busy": self.busy,
                     "job": self.job, "status": self.status, "progress": self.progress, "summary": self.summary,
-                    "lost": since < self.ev_base}
+                    "login": login, "lost": since < self.ev_base}
 
     def store_file(self, batch, name, data: bytes):
         if not re.fullmatch(r"[\w\-]{6,80}", batch or ""):
@@ -1839,18 +1763,14 @@ class Bridge:
                                "only_if_present": oip})
         if not groups:
             raise BridgeError("Keine Offer-IDs oder keine Bilder im Auftrag.")
+        if not cred_info()["stored"]:
+            raise BridgeError("Bitte zuerst oben im Fenster E-Mail und Passwort für das Backend eingeben.", 409)
         dry = bool(data.get("dry_run"))
         self._begin("run")
-        try:
-            self._ensure_worker()
-        except Exception:
-            with self.lock:
-                self.busy, self.job = False, None
-            raise
         with self.lock:
             self.dry, self.results, self.summary, self.batch_dir = dry, [], None, folder
             self.progress = {"value": 0, "max": sum(len(g["ids"]) for g in groups)}
-            self.status = {"text": "Auftrag gestartet – Chrome wird vorbereitet …", "level": "info"}
+            self.status = {"text": "Auftrag gestartet …", "level": "info"}
             meta = data.get("meta") or {}
             self._add("start", "Auftrag aus dem Banner-Set-Generator"
                       + (f" – Projekt „{meta.get('project')}“" if meta.get("project") else ""), "head")
@@ -1858,17 +1778,30 @@ class Bridge:
         return {"ok": True, "offers": sum(len(g["ids"]) for g in groups), "groups": len(groups)}
 
     def login(self, data):
+        """Mit E-Mail und Passwort: anmelden und (bei Erfolg) verschlüsselt speichern.
+        Ohne: mit den gespeicherten Zugangsdaten anmelden und ggf. das erste Offer lesen."""
+        user, pw = str(data.get("username") or "").strip(), str(data.get("password") or "")
         first = parse_ids(str(data.get("first_id") or ""))
+        if (user or pw) and not (user and pw):
+            raise BridgeError("Bitte E-Mail und Passwort eingeben.")
+        if not user and not cred_info()["stored"]:
+            raise BridgeError("Es sind keine Zugangsdaten hinterlegt – bitte E-Mail und Passwort eingeben.", 409)
         self._begin("login")
-        try:
-            self._ensure_worker()
-        except Exception:
-            with self.lock:
-                self.busy, self.job = False, None
-            raise
         with self.lock:
-            self.status = {"text": "Chrome wird geöffnet …", "level": "info"}
-        self.worker.submit("login", first_id=first[0] if first else None)
+            self.status = {"text": "Anmeldung wird geprüft …", "level": "info"}
+        self.worker.submit("login", username=user or None, password=pw or None, first_id=first[0] if first else None)
+        return {"ok": True}
+
+    def logout(self):
+        with self.lock:
+            if self.busy:
+                raise BridgeError("Es läuft gerade ein Vorgang – bitte warten.", 409)
+        cred_delete()
+        with self.lock:
+            self.login_ok, self.login_msg = None, ""
+        if self.worker and self.worker.is_alive():
+            self.worker.api.forget()
+        self.log("Gespeicherte Zugangsdaten gelöscht.", "warn")
         return {"ok": True}
 
     def stop(self):
@@ -1877,17 +1810,9 @@ class Bridge:
             self.log("Stopp angefordert – ein laufendes Offer wird noch sauber abgeschlossen.", "warn")
         return {"ok": True}
 
-    def set_chrome(self, data):
-        path = str(data.get("path") or "").strip().strip('"')
-        if path and not Path(path).is_file():
-            raise BridgeError(f"Datei nicht gefunden: {path}")
-        self.settings["chrome"] = path
-        self._save_settings()
-        return {"ok": True, "found": bool(self.chrome())}
-
     def open_dir(self, data):
         which = data.get("which") or "app"
-        path = {"app": APP_DIR, "screens": SCREENSHOT_DIR, "batch": self.batch_dir or TRANSFER_DIR}.get(which, APP_DIR)
+        path = {"app": APP_DIR, "backup": BACKUP_DIR, "batch": self.batch_dir or TRANSFER_DIR}.get(which, APP_DIR)
         open_folder(Path(path))
         return {"ok": True, "path": str(path)}
 
@@ -1961,13 +1886,15 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 raw = self._body()
                 data = json.loads(raw.decode("utf-8")) if raw else {}
                 routes = {"/api/run": lambda: b.run(data), "/api/login": lambda: b.login(data),
-                          "/api/stop": b.stop, "/api/chrome": lambda: b.set_chrome(data),
+                          "/api/logout": b.logout, "/api/stop": b.stop,
                           "/api/open": lambda: b.open_dir(data), "/api/shutdown": b.shutdown}
                 if u.path in routes:
                     return self._json(200, routes[u.path]())
             return self._json(404, {"error": "Unbekannte Adresse"})
         except BridgeError as e:
             return self._json(e.code, {"error": str(e)})
+        except CredError as e:
+            return self._json(409, {"error": str(e)})
         except json.JSONDecodeError:
             return self._json(400, {"error": "Ungültige Anfrage"})
         except Exception as e:
@@ -1993,13 +1920,15 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         self._dispatch("PUT")
 
 
-def bridge_running(port=SERVER_PORT) -> bool:
+def bridge_running(port=SERVER_PORT) -> dict | None:
+    """Status eines schon laufenden Dienstes – oder None."""
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(f"http://127.0.0.1:{port}/api/status", timeout=2) as r:
-            return json.loads(r.read().decode("utf-8")).get("app") == "offer-bildtausch"
+            info = json.loads(r.read().decode("utf-8"))
+            return info if info.get("app") == "offer-bildtausch" else None
     except Exception:
-        return False
+        return None
 
 
 def register_protocol(script: Path):
@@ -2033,11 +1962,6 @@ def unregister_protocol():
     return True
 
 
-def playwright_available() -> bool:
-    import importlib.util
-    return importlib.util.find_spec("playwright") is not None
-
-
 def notify(title, text):
     """Meldung zeigen – auch ohne Konsole (pythonw)."""
     print(f"{title}: {text}")
@@ -2052,25 +1976,28 @@ def notify(title, text):
 
 
 def run_server(args):
-    if bridge_running(args.port):
-        print(f"Der Bildtausch-Dienst läuft bereits (http://127.0.0.1:{args.port}).")
-        return
-    if not playwright_available():
-        if tk is None:
-            print("Für die Browser-Steuerung wird das Python-Paket „playwright“ benötigt: pip install playwright")
+    running = bridge_running(args.port)
+    if running:
+        if running.get("mode") == "api":
+            print(f"Der Bildtausch-Dienst läuft bereits (http://127.0.0.1:{args.port}).")
             return
-        r = tk.Tk()
-        r.withdraw()
-        ok = ensure_playwright(r)
-        r.destroy()
-        if not ok:
-            return
+        # alte Version (mit Chrome) läuft noch: beenden und durch diese ersetzen
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            req = urllib.request.Request(f"http://127.0.0.1:{args.port}/api/shutdown", data=b"{}", method="POST",
+                                         headers={"Content-Type": "application/json"})
+            opener.open(req, timeout=3).close()
+        except Exception:
+            pass
+        for _ in range(40):
+            time.sleep(0.5)
+            if not bridge_running(args.port):
+                break
     try:
         register_protocol(Path(__file__).resolve())
     except Exception:
         pass
-    bridge = Bridge(args.base_url, headless=args.headless, profile_dir=Path(args.profile),
-                    chrome_path=args.chrome, port=args.port)
+    bridge = Bridge(args.api_url, port=args.port)
     try:
         httpd = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), BridgeHandler)
     except OSError as e:
@@ -2079,7 +2006,7 @@ def run_server(args):
     httpd.daemon_threads = True
     BridgeHandler.bridge = bridge
     bridge.httpd = httpd
-    bridge.log(f"Bildtausch-Dienst {APP_VERSION} gestartet (Port {args.port}, Backend {bridge.base_url}).")
+    bridge.log(f"Bildtausch-Dienst {APP_VERSION} gestartet (Port {args.port}, API {bridge.api_url}).")
     print(f"Bildtausch-Dienst läuft auf http://127.0.0.1:{args.port} – Steuerung im Banner-Set-Generator "
           f"(„Ins Backend“). Beenden mit Strg+C oder im Browser über „Dienst beenden“.")
     try:
@@ -2096,49 +2023,46 @@ def run_server(args):
 # =============================================================================
 # Start
 # =============================================================================
-def ensure_playwright(root: tk.Tk) -> bool:
-    import importlib
+def console_credentials(api_url) -> int:
+    import getpass
+    print("=== Zugang zum Backend einrichten ===")
+    print("E-Mail und Passwort wie bei admin.vorteile.net. " + CRED_HINT + "\n")
     try:
-        importlib.import_module("playwright.sync_api")
-        return True
-    except ImportError:
-        pass
-    if not messagebox.askyesno("Playwright fehlt",
-                               "Für die Browser-Steuerung wird das Python-Paket „playwright“ benötigt.\n\n"
-                               "Jetzt automatisch installieren?\n(entspricht: pip install playwright)"):
-        return False
-    win = tk.Toplevel(root)
-    win.title("Installation")
-    ttk.Label(win, text="Playwright wird installiert … bitte warten.", padding=24).pack()
-    win.update()
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-    try:
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "playwright"],
-                           capture_output=True, text=True, creationflags=flags)
-    finally:
-        win.destroy()
-    if r.returncode == 0:
-        importlib.invalidate_caches()
-        try:
-            importlib.import_module("playwright.sync_api")
-            return True
-        except ImportError:
-            pass
-    messagebox.showerror("Installation fehlgeschlagen",
-                         "Bitte in der Eingabeaufforderung ausführen:\n\n    pip install playwright\n\n"
-                         + (r.stdout + r.stderr)[-800:])
-    return False
+        info = cred_info()
+        if info["stored"]:
+            print(f"Hinterlegt ist bereits: {info['user']} (wird ersetzt)\n")
+        user = input("E-Mail: ").strip()
+        pw = getpass.getpass("Passwort (bleibt unsichtbar): ")
+        if not user or not pw:
+            print("Abgebrochen – nichts gespeichert.")
+            return 1
+        print("Prüfe die Anmeldung …")
+        b = Backend(api_url)
+        b.login(user, pw)
+        cred_store(user, pw)
+        print(f"Anmeldung als {user} hat funktioniert – Zugangsdaten gespeichert.")
+        return 0
+    except (CredError, LoginError, ApiError) as e:
+        print(f"FEHLER: {e}\nNichts gespeichert.")
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        print("\nAbgebrochen.")
+        return 1
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Offer-Bildtausch für admin.vorteile.net")
-    ap.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
-    ap.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)
-    ap.add_argument("--profile", default=str(PROFILE_DIR), help=argparse.SUPPRESS)
-    ap.add_argument("--chrome", default=None, help="Pfad zu chrome.exe (nur nötig, falls nicht automatisch gefunden)")
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except Exception:
+            pass
+    ap = argparse.ArgumentParser(description="Offer-Bildtausch für admin.vorteile.net (über die API)")
+    ap.add_argument("--api-url", default=API_URL, help=argparse.SUPPRESS)
     ap.add_argument("--server", action="store_true",
                     help="ohne Fenster als Dienst starten – Steuerung im Banner-Set-Generator („Ins Backend“)")
     ap.add_argument("--port", type=int, default=SERVER_PORT, help=argparse.SUPPRESS)
+    ap.add_argument("--zugang", action="store_true", help="Zugangsdaten in der Konsole hinterlegen bzw. ändern")
+    ap.add_argument("--zugang-loeschen", action="store_true", help="gespeicherte Zugangsdaten löschen")
     ap.add_argument("--unregister", action="store_true", help="den Link „bsg-bildtausch:“ wieder abmelden (Windows)")
     args = ap.parse_args()
 
@@ -2146,6 +2070,11 @@ def main():
         unregister_protocol()
         print("Link „bsg-bildtausch:“ abgemeldet.")
         return
+    if args.zugang_loeschen:
+        print("Zugangsdaten gelöscht." if cred_delete() else "Es waren keine Zugangsdaten gespeichert.")
+        return
+    if args.zugang:
+        sys.exit(console_credentials(args.api_url))
     if args.server:
         run_server(args)
         return
@@ -2161,12 +2090,7 @@ def main():
             pass
 
     root = tk.Tk()
-    root.withdraw()
-    if not ensure_playwright(root):
-        root.destroy()
-        return
-    root.deiconify()
-    App(root, args.base_url, headless=args.headless, profile_dir=Path(args.profile), chrome_path=args.chrome)
+    App(root, args.api_url)
     root.mainloop()
 
 

@@ -4,7 +4,7 @@ Browser-Tool, das den Photoshop-Workflow für Angebotsbilder ersetzt: Bilder und
 
 - **Eine Datei:** `banner-set-generator.html` per Doppelklick in Chrome oder Edge öffnen.
 - **Kein Server, keine Installation, kein Internet nötig.** Bilder verlassen den Rechner nur, wenn du sie über „Ins Backend“ bewusst hochlädst.
-- **Ins Backend:** Die fertigen Bilder lassen sich direkt in die Offers auf admin.vorteile.net laden. Gesteuert wird alles im Browser, im Hintergrund läuft das Python-Skript `offer_bildtausch.py`.
+- **Ins Backend:** Die fertigen Bilder lassen sich direkt in die Offers auf admin.vorteile.net laden. Gesteuert wird alles im Browser, im Hintergrund läuft das Python-Skript `offer_bildtausch.py`. Es spricht direkt mit der API des Backends, ein Chrome-Fenster ist nicht mehr nötig.
 
 ## Schnellstart
 
@@ -126,35 +126,48 @@ Alle angezeigten Pixelwerte beziehen sich auf das exportierte Bild, unabhängig 
 
 Der Button **Ins Backend** neben „Exportieren“ öffnet ein Fenster mit denselben Einstellungen wie das Bildtausch-Skript:
 
-1. **Quelle:** das aktuelle Banner-Set oder ein Ordner mit Dateien wie `01 T3.jpg`.
+1. **Anmeldung** (nur beim ersten Mal): E-Mail und Passwort wie bei admin.vorteile.net.
+   - Die Daten gehen nur an den Bildtausch-Dienst auf dem eigenen PC. Er prüft die Anmeldung und speichert sie verschlüsselt mit dem Windows-Datenschutz (DPAPI) in `%USERPROFILE%\.offer_bildtausch\zugang.dat`. Nur der eigene Windows-Benutzer kann sie lesen; im Browser wird nichts gespeichert.
+   - **Zugang ändern** (oben rechts im Fenster) hinterlegt ein neues Passwort, **Zugang löschen** entfernt die Daten wieder.
+2. **Quelle:** das aktuelle Banner-Set oder ein Ordner mit Dateien wie `01 T3.jpg`.
    - Bei mehreren Sets geht auch „Alle Sets nacheinander“, jedes mit eigenen Offer-IDs.
-2. **Welche Bilder ersetzen:** Ein Häkchen je Backend-Feld. „Datei …“ wählt ein eigenes Bild, das Vorrang hat.
+3. **Welche Bilder ersetzen:** Ein Häkchen je Backend-Feld. „Datei …“ wählt ein eigenes Bild, das Vorrang hat.
    - Feature T4 EN bekommt das T4-Bild, aber nur bei Offers, die dort schon ein Bild haben.
-3. **Offer-IDs:** getrennt durch Komma, Leerzeichen oder Zeilen; ganze Backend-Links gehen auch. Die IDs werden mit dem Projekt beim jeweiligen Set gespeichert.
-4. **Start**, **Stopp**, **Nur prüfen (Testlauf)** und **Chrome öffnen / Login prüfen**. Fortschritt, Protokoll und das Ergebnis je Offer erscheinen live im Fenster.
+4. **Offer-IDs:** getrennt durch Komma, Leerzeichen oder Zeilen; ganze Backend-Links gehen auch. Die IDs werden mit dem Projekt beim jeweiligen Set gespeichert.
+5. **Start**, **Stopp**, **Nur prüfen (Testlauf)** und **Anmeldung prüfen**. Fortschritt, Protokoll und das Ergebnis je Offer erscheinen live im Fenster.
 
 Welches Format in welches Feld kommt, steht unter **Formate** in der Spalte **Backend-Feld**:
 
-| Format | Backend-Feld |
-|---|---|
-| 01 T3 | Feature T3 (Small) |
-| 02 T2 Logo | Feature T2 (Medium) |
-| 03 T1 | Feature T1 (Large) |
-| 04 T1 Logo | Feature T1 with Logo (Large) |
-| 05 Offer Details | Offer Details Page |
-| 06 T4 | Feature T4 (Medium) und Feature T4 EN (Medium) |
-| 07 Zusatzbild | wird nicht hochgeladen |
+| Format | Backend-Feld | Feld in der API |
+|---|---|---|
+| 01 T3 | Feature T3 (Small) | `imageFeatureSmallName` |
+| 02 T2 Logo | Feature T2 (Medium) | `imageFeatureMediumName` |
+| 03 T1 | Feature T1 (Large) | `imageFeatureLargeName` |
+| 04 T1 Logo | Feature T1 with Logo (Large) | `imageFeatureT1Name` |
+| 05 Offer Details | Offer Details Page | `imageOfferDetailsName` |
+| 06 T4 | Feature T4 (Medium) und Feature T4 EN (Medium) | `imageFeatureT4Name`, `imageFeatureT4EnglishName` |
+| 07 Zusatzbild | wird nicht hochgeladen | |
 
 **Wie es funktioniert:**
 - Das Tool erzeugt die Bilder in Zielauflösung, mit JPEG/PNG und Qualität wie beim Export, und übergibt sie an `offer_bildtausch.py --server`.
-- Das Skript läuft ohne Fenster im Hintergrund. Es öffnet das Backend in einem eigenen Chrome-Fenster mit eigenem Profil; beim ersten Mal dort einmal einloggen. Dann lädt es die Bilder hoch, speichert und prüft nach dem Neuladen, ob die Bilder wirklich gewechselt haben.
+- Das Skript läuft ohne Fenster im Hintergrund und arbeitet die Offers nacheinander über die API ab (`api.vorteile.net`):
+  1. Offer frisch lesen und prüfen, ob alle gewählten Bildfelder vorhanden sind.
+  2. Bilder hochladen, je Bild und Feld nur einmal pro Lauf.
+  3. Den bisherigen Stand des Offers als JSON sichern (`%USERPROFILE%\.offer_bildtausch\sicherung`).
+  4. Speichern: Nur die Bildfelder ändern sich, alles andere wird unverändert zurückgeschickt.
+  5. Neu lesen und kontrollieren: Die Bildfelder müssen die neuen Bilder zeigen, alle anderen Felder müssen gleich geblieben sein. Hat sich etwas anderes geändert, **hält der Lauf an**, damit man es im Backend prüfen kann.
+- Der **Testlauf** liest jedes Offer, zeigt das aktuelle Bild je Feld und lässt den Server prüfen, ob er das Speichern annehmen würde. Hochgeladen oder gespeichert wird dabei nichts.
+- Alte Bilddateien bleiben auf dem Server liegen, weil andere Offers (z. B. Kopien) dieselbe Datei nutzen können.
 - Die Schnittstelle ist nur auf dem eigenen Rechner erreichbar (`127.0.0.1:47815`). Webseiten aus dem Internet weist sie ab.
-- Übergebene Bilder, Protokoll und Fehler-Screenshots liegen in `%USERPROFILE%\.offer_bildtausch`.
+- Übergebene Bilder, Protokoll und Sicherungen liegen in `%USERPROFILE%\.offer_bildtausch`. Passwort und Token stehen nie im Protokoll.
 - Läuft der Dienst nicht, zeigt das Fenster einen Hinweis.
   - Nach dem ersten Start über `Banner-Tool starten.bat` kann der Browser den Dienst auch selbst starten, über den Knopf **Dienst starten**. Dafür meldet sich der Dienst unter Windows als Link `bsg-bildtausch:` an; abmelden mit `python offer_bildtausch.py --unregister`.
-- Das Skript funktioniert weiterhin auch allein mit eigenem Fenster: `python offer_bildtausch.py`.
+  - Läuft noch die alte Version mit Chrome, meldet das Fenster das. Ein neuer Start ersetzt sie automatisch.
+- Das Skript funktioniert weiterhin auch allein mit eigenem Fenster: `python offer_bildtausch.py`. Die Zugangsdaten lassen sich dort über **Zugangsdaten …** eingeben oder in der Konsole mit `python offer_bildtausch.py --zugang`.
 
-Voraussetzung: Python mit dem Paket `playwright` (`pip install playwright`) und Google Chrome (sonst Microsoft Edge).
+**Erster Einsatz:** Zuerst einen **Testlauf** mit den gewünschten Offer-IDs machen und im Protokoll prüfen, ob „aktuell …“ je Feld die erwarteten Dateinamen zeigt (z. B. bei „Feature T1 with Logo“ ein T1-Logo-Bild). Danach den ersten echten Lauf mit **einem** Offer machen und das Ergebnis im Backend ansehen.
+
+Voraussetzung: Python 3.8 oder neuer, ohne Zusatzpakete. Chrome und `playwright` werden nicht mehr gebraucht; der alte Ordner `%USERPROFILE%\.offer_bildtausch\browser-profil` kann gelöscht werden.
 
 ## Aktualisieren
 
