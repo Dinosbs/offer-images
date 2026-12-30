@@ -1346,6 +1346,23 @@ def image_size(data: bytes):
     return None
 
 
+# Der Server rechnet große Bilder beim Upload herunter (beobachtet: 2700 × 1800 → 2160 × 1440).
+# Kleiner als das hier (längste Seite) darf dabei nichts werden; so breit zeigt das Backend die
+# größten Angebotsbilder an (1440 × 470).
+MIN_SERVER_SIDE = 1440
+
+
+def arrived_intact(want, have) -> bool:
+    """Maße nach dem Upload in Ordnung? Unverändert oder vom Server proportional verkleinert."""
+    want, have = tuple(want), tuple(have)
+    if want == have:
+        return True
+    (ww, wh), (hw, hh) = want, have
+    if hw > ww or hh > wh or abs(hw * wh - hh * ww) > ww + wh:      # größer, verzerrt oder beschnitten
+        return False                                               # (1 px Rundung je Seite ist erlaubt)
+    return max(have) >= min(MIN_SERVER_SIDE, max(want))
+
+
 def image_path(offer: dict, f: ImageField):
     """Aktueller Bildpfad eines Feldes oder None (leer oder nur ein Ordner = kein Bild gesetzt)."""
     p = offer.get(f.api + "Name")
@@ -1518,7 +1535,7 @@ class ApiWorker(BatchRunner, threading.Thread):
         return path
 
     def _upload(self, oid, f, path) -> str:
-        """Ein Bild hochladen und prüfen, ob es vollständig und in richtiger Größe angekommen ist."""
+        """Ein Bild hochladen und prüfen, ob es unverzerrt und in brauchbarer Größe angekommen ist."""
         raw = Path(path).read_bytes()
         stem = re.sub(r"[^A-Za-z0-9]+", "-", Path(path).stem).strip("-")[:80] or f.key
         # Offer-ID im Namen: So teilen sich nie zwei Offers dieselbe Datei. Sonst nähme ein späterer
@@ -1544,10 +1561,12 @@ class ApiWorker(BatchRunner, threading.Thread):
                                      "Offer nicht geändert.") from None
                 time.sleep(0.8 * n)
         want, have = image_size(raw), image_size(got)
-        if not got or (want and have and tuple(want) != tuple(have)):
+        if not got or (want and have and not arrived_intact(want, have)):
             size = f"{have[0]} × {have[1]} statt {want[0]} × {want[1]} px" if got else "leere Datei"
             raise OfferError(f"{f.label}: Das Bild kam falsch an ({size}) – Offer nicht geändert.")
         dims = f", {want[0]} × {want[1]} px" if want else ""
+        if want and have and tuple(want) != tuple(have):
+            dims += f", vom Server auf {have[0]} × {have[1]} px verkleinert"
         self.log(f"   {f.label}  ←  {Path(path).name} ({human_size(len(raw))}{dims})")
         return new
 
@@ -2203,7 +2222,7 @@ class App:
 # =============================================================================
 # Dienst-Modus: Steuerung aus dem Banner-Set-Generator (Browser)
 # =============================================================================
-APP_VERSION = "2.1"
+APP_VERSION = "2.2"
 SERVER_PORT = 47815                   # muss zum Banner-Set-Generator passen
 PROTOCOL = "bsg-bildtausch"           # Link, mit dem der Browser den Dienst starten kann
 TRANSFER_DIR = APP_DIR / "uebergabe"  # vom Browser übergebene Bilder (je Lauf ein Ordner)

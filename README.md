@@ -178,6 +178,7 @@ Den Weg wählst du ganz oben auf der Seite neben „Verbunden“. Das Ergebnis i
 
 So schützt der API-Weg die übrigen Angebotsdaten:
 - Bilder werden zuerst hochgeladen, und ihre Größe wird kontrolliert. Erst danach wird das Offer geändert.
+  - Der Server verkleinert große Bilder beim Upload, z. B. 2700 × 1800 auf 2160 × 1440. Das ist in Ordnung und steht im Protokoll. Verzerrte, beschnittene oder viel zu kleine Bilder brechen den Vorgang ab, bevor am Offer etwas geändert wird.
 - Direkt vor dem Speichern liest er das Offer frisch. Hat gerade jemand anderes gespeichert, liest er neu und überschreibt nichts.
 - Nach dem Speichern vergleicht er alle Felder. Hat sich außer den Bildern etwas geändert, **hält der ganze Lauf an** und nennt das Feld.
 - Der Stand vor dem Speichern liegt als Datei in `%USERPROFILE%\.offer_bildtausch\sicherung`.
