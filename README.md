@@ -1,32 +1,50 @@
 # Banner-Set-Generator
 
-Browser-Tool, das den Photoshop-Workflow für Angebotsbilder ersetzt: Bilder und Logo hineinziehen, alle Formate werden automatisch erzeugt, bei Bedarf nachjustieren, mit einem Klick exportieren.
+Browser-Tool, das den Photoshop-Workflow für Angebotsbilder ersetzt: Bilder und Logo hineinziehen, alle Formate werden automatisch erzeugt, bei Bedarf nachjustieren, dann herunterladen oder direkt ins Backend laden.
 
 - **Eine Datei:** `banner-set-generator.html` per Doppelklick in Chrome oder Edge öffnen.
-- **Kein Server, keine Installation, kein Internet nötig.** Bilder verlassen den Rechner nur, wenn du sie über „Ins Backend“ bewusst hochlädst.
+- **Kein Server, keine Installation, kein Internet nötig.** Bilder verlassen den Rechner nur, wenn du sie bewusst ins Backend hochlädst.
 - **Ins Backend:** Die fertigen Bilder lassen sich direkt in die Offers auf admin.vorteile.net laden. Gesteuert wird alles im Browser, im Hintergrund läuft das Python-Skript `offer_bildtausch.py`.
 
 ## Schnellstart
 
-1. **`Banner-Tool starten.bat`** doppelklicken. Das startet den Bildtausch-Dienst im Hintergrund und öffnet das Tool. Wer nur exportiert, kann auch einfach `banner-set-generator.html` öffnen.
-2. Bilder (JPG, PNG, WebP) und Logo (SVG, PNG, WebP) in die Mitte ziehen.
-3. Bei mehreren Bildern wählen:
-   - **Bilder verteilen:** Die Bilder bilden ein Set und werden automatisch auf die Formate verteilt. Weitere Sets mit eigenen Bildern: siehe unten.
-   - **Ein Set pro Bild:** Jedes Bild ergibt ein komplettes Set.
+**`Banner-Tool starten.bat`** doppelklicken. Das startet den Bildtausch-Dienst im Hintergrund und öffnet das Tool. Wer nur herunterlädt, kann auch einfach `banner-set-generator.html` öffnen.
 
-   Die Wahl lässt sich oben in der Leiste jederzeit ändern.
-4. Kacheln prüfen. Ein Klick auf eine Kachel öffnet den Editor.
-5. **Exportieren** → ZIP mit einem Ordner pro Set, oder **Ins Backend** → direkt in die Offers.
+Oben stehen drei Schritte. Du kannst jederzeit hin und her wechseln, nichts geht verloren.
 
-## Mehrere Sets mit eigenen Bildern
+| Schritt | Was du dort machst |
+|---|---|
+| **1 Bilder** | Bilder (JPG, PNG, WebP) und Logo (SVG, PNG, WebP) hineinziehen, Sets anlegen |
+| **2 Anpassen** | Alle Formate ansehen, andere Bilder wählen, per Klick im Editor nachjustieren |
+| **3 Fertigstellen** | Als ZIP herunterladen oder ins Backend laden |
 
-Im Modus **Bilder verteilen** hat jedes Set seinen eigenen Bilder-Pool. Die Automatik verteilt nur die Bilder dieses Sets auf seine Formate.
+Alles Seltene (Projekt öffnen und speichern, Formate, Einstellungen, Tastenkürzel) steht im **Menü** oben links.
 
-- **Neues Set** (unter den Sets oder links bei „Bilder“): Das Set wird angelegt und die Bildauswahl öffnet sich direkt.
-- **Bilder zu einem Set:** „+ Bilder“ im Kopf des Sets, oder Dateien auf das Set ziehen. Beim Import über die Kopfleiste oder Ablegen ins Leere fragt das Tool, in welches Set (oder „Neues Set“).
-- **Ein Bild in mehreren Sets:** In der linken Leiste das Bild auf ein anderes Set ziehen. Das × am Bild nimmt es aus diesem Set heraus; aus dem Projekt verschwindet es erst, wenn es in keinem Set mehr vorkommt.
-- **Set löschen:** Papierkorb im Kopf des Sets. Bilder, die nur dort vorkommen, werden mit entfernt; Strg+Z macht es rückgängig.
-- **Export:** Ein Ordner je Set. „Ins Backend“ kennt alle Sets mit ihren eigenen Offer-IDs; leere Sets werden übersprungen.
+## Schritt 1: Bilder und Sets
+
+Bei mehreren Bildern stehen über den Bildern zwei Möglichkeiten zur Wahl:
+
+- **Bilder auf die Formate verteilen** (Standard): Jedes Format bekommt das Bild, das am besten passt.
+- **Aus jedem Bild ein eigenes Set:** Jedes Bild ergibt alle Formate.
+
+**Mehrere Sets mit eigenen Bildern**, z. B. für mehrere Angebote:
+
+- **Weiteres Set mit anderen Bildern** legt ein Set an und öffnet direkt die Bildauswahl.
+- **Bilder zu einem Set:** „Hinzufügen“ in der Karte des Sets, oder Dateien auf die Karte ziehen. Beim Ablegen daneben fragt das Tool, in welches Set.
+- **Ein Bild in mehreren Sets:** Das Bild auf die Karte des anderen Sets ziehen. Das × am Bild nimmt es nur aus diesem Set heraus.
+- **Umbenennen:** auf den Namen klicken. So heißen auch der Ordner und die Dateien beim Herunterladen.
+- **Löschen:** Papierkorb in der Karte. Strg+Z macht es rückgängig.
+
+**Fokuspunkt:** Mit der Maus auf ein Bild gehen und auf das Zielkreuz klicken (oder Doppelklick). Der Punkt legt fest, was in allen Formaten sichtbar bleibt.
+
+## Schritt 2: Anpassen
+
+- **Anderes Bild:** Unter jedem Format steht das verwendete Bild. Ein Klick darauf zeigt alle Bilder mit der Passung in Prozent; auch „Automatisch wählen“ und ein anderes Bild vom Rechner gehen dort.
+- **Bearbeiten:** Ein Klick auf die Vorschau öffnet den Editor.
+- **Hinweise** oben rechts listet alles auf, was man sich ansehen sollte, etwa zu kleine Bilder oder ein fehlendes Logo. Ein Klick führt an die Stelle.
+- **Aktionen** neben dem Set: Bilder neu verteilen, der Reihe nach verteilen oder alles auf Automatik zurücksetzen.
+- **⋯** an jedem Format: einzeln herunterladen oder auf Automatik zurücksetzen.
+- Bei mehreren Sets steht links eine Liste zum Springen.
 
 ## Was die Automatik macht
 
@@ -35,29 +53,28 @@ Im Modus **Bilder verteilen** hat jedes Set seinen eigenen Bilder-Pool. Die Auto
   - wie viel vom Bild durch das Seitenverhältnis verloren geht,
   - ob hochskaliert werden müsste.
 
-  Die Passung steht in Prozent in der Auswahl unter jeder Kachel. Weitere Bilder kommen dorthin, wo sie fast genauso gut passen, bevorzugt in hintere Formate wie „Zusatzbild“; Bilder, die nirgends passen, werden nicht hineingezwungen (Hinweis über den Kacheln).
-  - **Von Hand Gewähltes bleibt:** Was du per Auswahl oder Ziehen zuordnest oder zuschneidest, ist mit einem Schloss markiert und bleibt beim Hinzufügen weiterer Bilder unverändert. Ein Klick auf das Schloss gibt das Feld an die Automatik zurück.
-  - **Neu verteilen:** „Automatisch zuordnen“ verteilt alles neu.
-  - **Im Modus „Ein Set pro Bild“** gilt die Zuordnung für die zusätzlichen Galerie-Felder.
+  Weitere Bilder kommen dorthin, wo sie fast genauso gut passen, bevorzugt in hintere Formate wie „Zusatzbild“. Bilder, die nirgends passen, werden nicht hineingezwungen und stehen über den Formaten. Von dort lassen sie sich auf ein Format ziehen.
+  - **Von Hand Gewähltes bleibt**, auch wenn weitere Bilder dazukommen. „Automatisch wählen“ gibt das Format an die Automatik zurück.
+  - **Bei „Aus jedem Bild ein eigenes Set“** gilt die Zuordnung für die zusätzlichen Galerie-Felder.
 
 - **Bildausschnitt:** Das Bild füllt das Format. Der Ausschnitt folgt dem Motiv. Dafür werden Kontrast, Kanten, Hautton und, falls im Browser verfügbar, Gesichter ausgewertet.
   - Köpfe werden nicht abgeschnitten, und das Logo verdeckt das Motiv nicht.
-  - Pro Bild lässt sich ein **Fokuspunkt** setzen: Doppelklick auf das Bild links oder „Fokuspunkt …“ im Editor.
+  - Mit einem **Fokuspunkt** legst du selbst fest, was sichtbar bleibt (Schritt 1 oder im Editor).
 - **Logo:** Steht oben links mit einheitlichem Abstand.
-  - Querformat-Logos werden höchstens so groß wie Max. Breite × Max. Höhe.
+  - Querformat-Logos werden höchstens so groß wie größte Breite × größte Höhe.
   - Quadratische und hochformatige Logos werden höchstens 50 % davon.
   - Transparente Ränder im Logo werden ignoriert.
 - **Lesbarkeit:** Ist der Hintergrund hinter dem Logo unruhig oder kontrastarm (unter 3 : 1), kommt automatisch ein Verlauf dahinter: schwarz bei hellem Logo, weiß bei dunklem Logo.
-  - Standard ist eine **Ellipse mit Mittelpunkt in der linken oberen Ecke**. Unter Einstellungen lässt sich auf „Linear“ umstellen.
-- Die Automatik überschreibt nur, was noch nicht von Hand geändert wurde. In der Ebenenliste ist das mit „Auto“ markiert. „Automatik neu anwenden“ setzt bewusst zurück.
+  - Standard ist eine **Ellipse mit Mittelpunkt in der linken oberen Ecke**. In den Einstellungen lässt sich auf „Linear“ umstellen.
+- Die Automatik überschreibt nur, was noch nicht von Hand geändert wurde. Im Editor steht bei jeder Ebene „Automatisch platziert“ oder „Von Hand angepasst“; „Zurück zur Automatik“ setzt sie zurück.
 
-Alle Grenzwerte stehen unter **Einstellungen**. Standardwerte:
+Alle Grenzwerte stehen im **Menü → Einstellungen**. Standardwerte:
 
 | Einstellung | Standard |
 |---|---|
 | Logo-Abstand | 3 % der Formatbreite |
-| Max. Breite (Querformat-Logo) | 25 % der Formatbreite |
-| Max. Höhe | 25 % der Formathöhe |
+| Größte Breite (Querformat-Logo) | 25 % der Formatbreite |
+| Größte Höhe | 25 % der Formathöhe |
 | Mindestkontrast | 3 : 1 |
 | Verlauf | Schwarz 60 % → transparent |
 
@@ -68,41 +85,40 @@ Alle Grenzwerte stehen unter **Einstellungen**. Standardwerte:
 | Verschieben | Ziehen, Pfeiltasten 1 px, mit Shift 10 px |
 | Skalieren | Anfasser ziehen; **Shift** = proportional, **Alt** = vom Mittelpunkt |
 | Zuschneiden | **Doppelklick** auf Bild oder Logo (oder Enter): Bild im Rahmen verschieben und skalieren |
-| Bild austauschen | Eigenschaften → „Austauschen“ oder Bild auf die Fläche ziehen; Position, Größe und Ausschnitt bleiben |
+| Bild austauschen | rechts auf das Bild klicken („Wechseln“) oder eine Datei auf die Fläche ziehen; Position, Größe und Ausschnitt bleiben |
+| Ausrichten | rechts unter „Anordnung“: links, mittig, rechts, oben, unten am Format |
 | Verlauf | Punkte direkt auf der Fläche ziehen, Farbe und Deckkraft je Punkt, Pipette; Ellipse (Standard, Mittelpunkt oben links) oder linear |
-| Logo einfärben | Logo auswählen → **Farbüberlagerung**: Farbe (Weiß, Schwarz, Pipette, frei) und Deckkraft. Gilt je Logo und Format; „Auch für …“ übernimmt sie in die anderen Logo-Formate |
+| Logo einfärben | Logo auswählen → Schalter **Logo einfärben**: Farbe (Weiß, Schwarz, Pipette, frei) und Deckkraft. Gilt nur für dieses Format; „Auch für …“ übernimmt sie in die anderen |
 | Einrasten | Automatisch an Kanten, Mitten und anderen Ebenen (rote Hilfslinien, gleiche Abstände); **Strg** gedrückt halten schaltet es aus |
 | Abstände messen | **Alt** gedrückt halten und über eine Ebene oder die Fläche fahren |
 | Zoom | **Strg + Mausrad**, **Strg + 0** = einpassen, **Strg + 1** = 100 % |
 | Ansicht verschieben | **Leertaste** + Ziehen oder Mausrad |
 | Ebenen | Sichtbarkeit, Sperren, Reihenfolge per Drag & Drop, Deckkraft, **Strg + D** duplizieren, **Entf** löschen |
 | Rückgängig | **Strg + Z** / **Strg + Shift + Z** |
-| Format wechseln | **Bild ↑ / Bild ↓** |
+| Format wechseln | links anklicken oder **Bild ↑ / Bild ↓** |
 
-**Logo-Verknüpfung:**
-- **Verknüpft:** Änderungen an Logo und Logo-Verlauf (Position, Größe, Abstand) gehen an alle verknüpften Logo-Formate des Sets. Formate ohne Logo bleiben unberührt.
-- **Umschalten:** je Format mit dem Knopf **„Logo verknüpft“ / „Logo eigenständig“** in der Leiste über der Arbeitsfläche, in den Logo-Eigenschaften oder in den Format-Eigenschaften. Ein eigenständiges Format behält seine Einstellungen; in der Formatliste links zeigt ein Kettensymbol den Zustand.
-- **„Auf alle anwenden“** überträgt Logo und Verlauf des aktuellen Formats sofort auf alle Logo-Formate und verknüpft sie, bei mehreren Sets wahlweise auch über alle Sets.
+**Logo-Verknüpfung:** Logo auswählen, dann rechts der Schalter **„Mit anderen Formaten verknüpft“**.
+- **An** (Standard): Änderungen an Logo und Logo-Verlauf (Position, Größe, Abstand) gelten auch für die anderen verknüpften Formate des Sets.
+- **Aus:** Änderungen gelten nur für dieses Format. In der Formatliste links zeigt ein Kettensymbol den Zustand.
+- **„Auf alle anwenden“** überträgt Logo und Verlauf dieses Formats sofort auf alle Formate mit Logo und verknüpft sie, bei mehreren Sets wahlweise in allen Sets.
 
 Alle angezeigten Pixelwerte beziehen sich auf das exportierte Bild, unabhängig vom Zoom.
 
 ## Projekte
 
-- **Projekt → Speichern** (Strg + S) legt eine `.banner.json` mit eingebetteten Bildern an. **Projekt → Öffnen** (Strg + O) oder die Datei hineinziehen öffnet sie wieder zum Weiterbearbeiten.
+- **Menü → Projekt speichern** (Strg + S) legt eine `.banner.json` mit eingebetteten Bildern an. **Menü → Projekt öffnen** (Strg + O) oder die Datei hineinziehen öffnet sie wieder zum Weiterbearbeiten.
 - Die letzte Sitzung wird zusätzlich automatisch im Browser gesichert und beim nächsten Start zum Wiederherstellen angeboten.
 
 ## Formate
 
-**Formate** öffnet die Verwaltung. Dort lassen sich Formate hinzufügen, bearbeiten, deaktivieren, löschen und umsortieren.
+**Menü → Formate** (oder „Bearbeiten“ bei den Formaten in Schritt 1). Dort lassen sich Formate hinzufügen, bearbeiten, ausschalten, löschen und umsortieren.
 
-**Galerie:** In der Spalte „Galerie“ lässt sich je Format „2 Bilder“ oder „3 Bilder“ wählen; Standard ist bei allen Formaten „Aus“.
-- Das Format wird dann in gleich breite Felder nebeneinander geteilt.
-- Jedes Feld bekommt ein eigenes Bild mit eigenem automatischem Ausschnitt.
-- Zugeordnet wird per Auswahl unter der Kachel, im Editor oder indem man ein Bild auf das gewünschte Feld zieht. Ohne eigene Zuordnung kommen die nächsten Bilder der Reihe nach hinein.
-- Abstand und Farbe der Fuge stehen unter Einstellungen (Standard 0,5 % der Formatbreite, weiß).
+**Galerie:** In der Spalte „Bilder“ steht, wie viele Bilder nebeneinander liegen: 1, 2 oder 3. Standard ist 1.
+- Das Format wird in gleich breite Felder geteilt, jedes Feld bekommt ein eigenes Bild mit eigenem Ausschnitt.
+- In Schritt 2 hat jedes Feld seine eigene Bildauswahl.
+- Abstand und Farbe der Fuge stehen in den Einstellungen unter „Galerie“ (Standard 0,5 % der Formatbreite, weiß).
 
-- Die Formate bleiben im Browser gespeichert.
-- Über **Exportieren (JSON)** und **Importieren (JSON)** nutzt das ganze Team dieselben Vorlagen. Eine Format-JSON kann auch einfach ins Fenster gezogen werden.
+Die Formate bleiben im Browser gespeichert. Mit **In Datei speichern** und **Aus Datei laden** nutzt das ganze Team dieselben. Eine Formatdatei kann auch einfach ins Fenster gezogen werden.
 
 | Nr | Name          | Verhältnis | Export-Auflösung | Logo |
 |----|---------------|------------|------------------|------|
@@ -114,26 +130,24 @@ Alle angezeigten Pixelwerte beziehen sich auf das exportierte Bild, unabhängig 
 | 06 | T4            | 2:1        | 3000 × 1500      | nein |
 | 07 | Zusatzbild    | 52:17      | 3900 × 1275      | nein |
 
-## Export
+## Schritt 3: Herunterladen
 
-- PNG oder JPEG. Die JPEG-Qualität lässt sich per Schieberegler einstellen (Standard 85 %), die geschätzte Dateigröße wird angezeigt.
+- JPEG oder PNG. Die JPEG-Qualität lässt sich einstellen (Standard 85 %), die geschätzte Größe steht rechts.
 - Jede Datei hat exakt die Zielauflösung des Formats.
-- Dateinamen-Schema: Standard ist `{Set}_{Nr}_{Formatname}.{ext}`, z. B. `Set1_02_T2-Logo.jpg`.
-  - Weitere Platzhalter: `{Bild}`, `{Breite}`, `{Hoehe}`, `{Projekt}`, `{Datum}`.
-- Umfang: ein einzelnes Format, ein Set als ZIP oder alles als ZIP mit einem Ordner pro Set.
+- Bei mehreren Sets lässt sich auswählen, welche in die ZIP kommen. Jedes Set bekommt einen eigenen Ordner; ein einzeln gewähltes Set kommt ohne Ordner.
+- Dateinamen: Standard ist `{Set}_{Nr}_{Formatname}.{ext}`, z. B. `Set1_02_T2-Logo.jpg`. Über „Ändern“ gehen auch `{Bild}`, `{Breite}`, `{Hoehe}`, `{Projekt}` und `{Datum}`.
+- Ein einzelnes Format lädst du in Schritt 2 über ⋯ herunter.
 
-## Ins Backend laden (Bildtausch)
+## Schritt 3: Ins Backend laden (Bildtausch)
 
-Der Button **Ins Backend** neben „Exportieren“ öffnet ein Fenster mit denselben Einstellungen wie das Bildtausch-Skript:
-
-1. **Quelle:** das aktuelle Banner-Set oder ein Ordner mit Dateien wie `01 T3.jpg`.
-   - Bei mehreren Sets geht auch „Alle Sets nacheinander“, jedes mit eigenen Offer-IDs.
-2. **Welche Bilder ersetzen:** Ein Häkchen je Backend-Feld. „Datei …“ wählt ein eigenes Bild, das Vorrang hat.
+1. **In welche Offers?** Offer-IDs mit Komma, Leerzeichen oder Zeilenumbruch trennen; ganze Backend-Links gehen auch. Bei mehreren Sets hat jedes seine eigene Zeile, Sets ohne ID oder ohne Häkchen werden übersprungen. Die IDs werden im Projekt gespeichert.
+2. **Welche Bilder ersetzen?** Ein Häkchen je Bildfeld. „Eigene Datei …“ nimmt stattdessen ein anderes Bild.
    - Feature T4 EN bekommt das T4-Bild, aber nur bei Offers, die dort schon ein Bild haben.
-3. **Offer-IDs:** getrennt durch Komma, Leerzeichen oder Zeilen; ganze Backend-Links gehen auch. Die IDs werden mit dem Projekt beim jeweiligen Set gespeichert.
-4. **Start**, **Stopp**, **Nur prüfen (Testlauf)** und **Chrome öffnen / Login prüfen** bzw. **Anmeldung prüfen**. Fortschritt, Protokoll und das Ergebnis je Offer erscheinen live im Fenster.
+   - **Aus einem Ordner** lädt fertige Dateien wie `01 T3.jpg`, auch ganz ohne Projekt.
+3. **Erst nur prüfen** liest die Offers und meldet Probleme, ohne etwas zu ändern.
+4. **Hochladen** zeigt vor dem Start noch einmal, was wohin kommt. Während des Laufs steht dort **Anhalten**. Ergebnis je Offer und Protokoll erscheinen auf der Seite. Du kannst währenddessen weiterarbeiten, der Fortschritt steht oben rechts.
 
-Welches Format in welches Feld kommt, steht unter **Formate** in der Spalte **Backend-Feld**:
+Welches Format in welches Feld kommt, steht unter **Menü → Formate** in der Spalte **Feld im Backend**:
 
 | Format | Backend-Feld |
 |---|---|
@@ -147,19 +161,19 @@ Welches Format in welches Feld kommt, steht unter **Formate** in der Spalte **Ba
 
 ### Zwei Wege: über Chrome oder direkt über die API
 
-Ganz oben im Fenster wählst du den **Weg ins Backend**. Das Ergebnis ist dasselbe.
+Den Weg wählst du ganz oben auf der Seite neben „Verbunden“. Das Ergebnis ist dasselbe.
 
-| | Über Chrome (Voreinstellung) | Direkt über die API |
+| | Über Chrome (Voreinstellung) | Direkt (API) |
 |---|---|---|
 | Ablauf | eigenes Chrome-Fenster, bedient die Oberfläche | spricht direkt mit `api.vorteile.net`, schneller |
-| Anmeldung | einmal im Chrome-Fenster | einmal im Fenster „Ins Backend“ |
+| Anmeldung | einmal im Chrome-Fenster | einmal auf der Seite |
 | Braucht | Chrome und `playwright` | nur Python |
 | Kontrolle | Bilder nach dem Neuladen | Bilder **und** alle anderen Felder des Offers |
 | Alte Bilddateien | löscht die Oberfläche | bleiben erhalten |
 
 **Der Weg über die API ist neu und wurde noch nicht am echten Backend erprobt.** Beim ersten Mal deshalb:
-1. Anmelden, eine Test-ID eintragen, **Nur prüfen** anhaken, **Start**.
-2. Dieselbe eine ID ohne Häkchen laufen lassen und das Offer im Backend ansehen.
+1. Anmelden, eine Test-ID eintragen, **Erst nur prüfen**.
+2. Dieselbe eine ID mit **Hochladen** laufen lassen und das Offer im Backend ansehen.
 3. Erst dann mehrere IDs.
 
 So schützt der API-Weg die übrigen Angebotsdaten:
@@ -171,11 +185,11 @@ So schützt der API-Weg die übrigen Angebotsdaten:
 Das Passwort geht nur an den Dienst auf deinem Rechner. Mit „auf diesem PC merken“ wird es mit deinem Windows-Konto verschlüsselt in `%USERPROFILE%\.offer_bildtausch\zugang.dat` abgelegt; **Abmelden** löscht es.
 
 **Wie es funktioniert:**
-- Das Tool erzeugt die Bilder in Zielauflösung, mit JPEG/PNG und Qualität wie beim Export, und übergibt sie an `offer_bildtausch.py --server`.
+- Das Tool erzeugt die Bilder in Zielauflösung, mit Dateityp und Qualität wie unter „Herunterladen“ eingestellt, und übergibt sie an `offer_bildtausch.py --server`.
 - Das Skript läuft ohne Fenster im Hintergrund. Über Chrome öffnet es das Backend in einem eigenen Chrome-Fenster mit eigenem Profil; beim ersten Mal dort einmal einloggen. Dann lädt es die Bilder hoch, speichert und prüft nach dem Neuladen, ob die Bilder wirklich gewechselt haben.
 - Die Schnittstelle ist nur auf dem eigenen Rechner erreichbar (`127.0.0.1:47815`). Webseiten aus dem Internet weist sie ab.
 - Übergebene Bilder, Protokoll und Fehler-Screenshots liegen in `%USERPROFILE%\.offer_bildtausch`.
-- Läuft der Dienst nicht, zeigt das Fenster einen Hinweis.
+- Läuft der Dienst nicht, zeigt die Seite einen Hinweis.
   - Nach dem ersten Start über `Banner-Tool starten.bat` kann der Browser den Dienst auch selbst starten, über den Knopf **Dienst starten**. Dafür meldet sich der Dienst unter Windows als Link `bsg-bildtausch:` an; abmelden mit `python offer_bildtausch.py --unregister`.
 - Das Skript funktioniert weiterhin auch allein mit eigenem Fenster: `python offer_bildtausch.py`.
 
@@ -199,6 +213,6 @@ git clone https://github.com/Dinosbs/offer-images.git
 
 ## Technik
 
-- HTML, CSS und JavaScript stehen inline in einer Datei, ohne externe Bibliotheken. Den ZIP-Export erzeugt das Tool selbst.
-- Alle Geometrien werden in Exportpixeln gespeichert. Die Vorschau nutzt verkleinerte Bildstufen, der Export rendert aus dem Original in Zielauflösung.
+- HTML, CSS und JavaScript stehen inline in einer Datei, ohne externe Bibliotheken. Die ZIP-Datei erzeugt das Tool selbst.
+- Alle Geometrien werden in Pixeln des fertigen Bildes gespeichert. Die Vorschau nutzt verkleinerte Bildstufen, das fertige Bild entsteht aus dem Original in Zielauflösung.
 - Zielbrowser: aktuelles Chrome und Edge.

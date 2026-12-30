@@ -36,7 +36,7 @@ Start:
 Steuerung aus dem Banner-Set-Generator (--server):
     Das Skript läuft ohne Fenster im Hintergrund und nimmt Aufträge über eine lokale
     Schnittstelle an (nur auf diesem Rechner erreichbar: http://127.0.0.1:47815).
-    Im Banner-Set-Generator öffnet „Ins Backend“ ein Fenster mit denselben Einstellungen
+    Im Banner-Set-Generator zeigt „Fertigstellen → Ins Backend laden“ dieselben Einstellungen
     wie hier (Bildfelder, Offer-IDs, Testlauf, Login prüfen, Stopp, Protokoll). Die Bilder
     kommen direkt aus dem Set in Zielauflösung – kein Export, kein Ordner nötig.
     Am einfachsten startet „Banner-Tool starten.bat“ Dienst und Tool zusammen.
@@ -2227,7 +2227,7 @@ def safe_name(name: str) -> str:
 
 class Bridge:
     """Nimmt Aufträge aus dem Browser an und reicht sie weiter: an den ApiWorker (direkt über die
-    API) oder an den BrowserWorker (über Chrome), je nach Auswahl im Fenster „Ins Backend“.
+    API) oder an den BrowserWorker (über Chrome), je nach Auswahl auf der Seite „Ins Backend laden“.
     Der Browser holt Status, Fortschritt, Protokoll und Ergebnisse regelmäßig ab."""
 
     def __init__(self, base_url=BASE_URL, headless=False, profile_dir=PROFILE_DIR, chrome_path=None,
