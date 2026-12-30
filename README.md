@@ -131,7 +131,7 @@ Der Button **Ins Backend** neben „Exportieren“ öffnet ein Fenster mit dense
 2. **Welche Bilder ersetzen:** Ein Häkchen je Backend-Feld. „Datei …“ wählt ein eigenes Bild, das Vorrang hat.
    - Feature T4 EN bekommt das T4-Bild, aber nur bei Offers, die dort schon ein Bild haben.
 3. **Offer-IDs:** getrennt durch Komma, Leerzeichen oder Zeilen; ganze Backend-Links gehen auch. Die IDs werden mit dem Projekt beim jeweiligen Set gespeichert.
-4. **Start**, **Stopp**, **Nur prüfen (Testlauf)** und **Chrome öffnen / Login prüfen**. Fortschritt, Protokoll und das Ergebnis je Offer erscheinen live im Fenster.
+4. **Start**, **Stopp**, **Nur prüfen (Testlauf)** und **Chrome öffnen / Login prüfen** bzw. **Anmeldung prüfen**. Fortschritt, Protokoll und das Ergebnis je Offer erscheinen live im Fenster.
 
 Welches Format in welches Feld kommt, steht unter **Formate** in der Spalte **Backend-Feld**:
 
@@ -145,16 +145,41 @@ Welches Format in welches Feld kommt, steht unter **Formate** in der Spalte **Ba
 | 06 T4 | Feature T4 (Medium) und Feature T4 EN (Medium) |
 | 07 Zusatzbild | wird nicht hochgeladen |
 
+### Zwei Wege: über Chrome oder direkt über die API
+
+Ganz oben im Fenster wählst du den **Weg ins Backend**. Das Ergebnis ist dasselbe.
+
+| | Über Chrome (Voreinstellung) | Direkt über die API |
+|---|---|---|
+| Ablauf | eigenes Chrome-Fenster, bedient die Oberfläche | spricht direkt mit `api.vorteile.net`, schneller |
+| Anmeldung | einmal im Chrome-Fenster | einmal im Fenster „Ins Backend“ |
+| Braucht | Chrome und `playwright` | nur Python |
+| Kontrolle | Bilder nach dem Neuladen | Bilder **und** alle anderen Felder des Offers |
+| Alte Bilddateien | löscht die Oberfläche | bleiben erhalten |
+
+**Der Weg über die API ist neu und wurde noch nicht am echten Backend erprobt.** Beim ersten Mal deshalb:
+1. Anmelden, eine Test-ID eintragen, **Nur prüfen** anhaken, **Start**.
+2. Dieselbe eine ID ohne Häkchen laufen lassen und das Offer im Backend ansehen.
+3. Erst dann mehrere IDs.
+
+So schützt der API-Weg die übrigen Angebotsdaten:
+- Bilder werden zuerst hochgeladen, und ihre Größe wird kontrolliert. Erst danach wird das Offer geändert.
+- Direkt vor dem Speichern liest er das Offer frisch. Hat gerade jemand anderes gespeichert, liest er neu und überschreibt nichts.
+- Nach dem Speichern vergleicht er alle Felder. Hat sich außer den Bildern etwas geändert, **hält der ganze Lauf an** und nennt das Feld.
+- Der Stand vor dem Speichern liegt als Datei in `%USERPROFILE%\.offer_bildtausch\sicherung`.
+
+Das Passwort geht nur an den Dienst auf deinem Rechner. Mit „auf diesem PC merken“ wird es mit deinem Windows-Konto verschlüsselt in `%USERPROFILE%\.offer_bildtausch\zugang.dat` abgelegt; **Abmelden** löscht es.
+
 **Wie es funktioniert:**
 - Das Tool erzeugt die Bilder in Zielauflösung, mit JPEG/PNG und Qualität wie beim Export, und übergibt sie an `offer_bildtausch.py --server`.
-- Das Skript läuft ohne Fenster im Hintergrund. Es öffnet das Backend in einem eigenen Chrome-Fenster mit eigenem Profil; beim ersten Mal dort einmal einloggen. Dann lädt es die Bilder hoch, speichert und prüft nach dem Neuladen, ob die Bilder wirklich gewechselt haben.
+- Das Skript läuft ohne Fenster im Hintergrund. Über Chrome öffnet es das Backend in einem eigenen Chrome-Fenster mit eigenem Profil; beim ersten Mal dort einmal einloggen. Dann lädt es die Bilder hoch, speichert und prüft nach dem Neuladen, ob die Bilder wirklich gewechselt haben.
 - Die Schnittstelle ist nur auf dem eigenen Rechner erreichbar (`127.0.0.1:47815`). Webseiten aus dem Internet weist sie ab.
 - Übergebene Bilder, Protokoll und Fehler-Screenshots liegen in `%USERPROFILE%\.offer_bildtausch`.
 - Läuft der Dienst nicht, zeigt das Fenster einen Hinweis.
   - Nach dem ersten Start über `Banner-Tool starten.bat` kann der Browser den Dienst auch selbst starten, über den Knopf **Dienst starten**. Dafür meldet sich der Dienst unter Windows als Link `bsg-bildtausch:` an; abmelden mit `python offer_bildtausch.py --unregister`.
 - Das Skript funktioniert weiterhin auch allein mit eigenem Fenster: `python offer_bildtausch.py`.
 
-Voraussetzung: Python mit dem Paket `playwright` (`pip install playwright`) und Google Chrome (sonst Microsoft Edge).
+Voraussetzung: Python. Für den Weg über Chrome zusätzlich das Paket `playwright` (`pip install playwright`) und Google Chrome (sonst Microsoft Edge).
 
 ## Aktualisieren
 

@@ -305,6 +305,8 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
 .bt-log .ok{color:#1b7f3b}.bt-log .warn{color:#a15c00}.bt-log .error{color:#c62828}.bt-log .head{font-weight:700}
 .bt-res{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
 .bt-res td{padding:4px 6px;border-bottom:1px solid var(--border);vertical-align:top}
+.bt-login{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 2px 22px}
+.bt-login .inp{height:28px;width:210px}
 .spin.sm{width:12px;height:12px;border-width:2px}
 @media (max-width:1560px){.brand span{display:none}}
 @media (max-width:1280px){.tb-label{display:none}}
@@ -4519,9 +4521,10 @@ function initExtras() {
 
 /* ======================= 21  Ins Backend laden (Bildtausch-Dienst) ======================= */
 /* Steuert das Python-Skript offer_bildtausch.py, das im Hintergrund als Dienst läuft
-   (python offer_bildtausch.py --server). Python öffnet das Backend in einem eigenen
-   Chrome-Fenster, lädt die Bilder hoch und prüft das Ergebnis. Dieses Fenster zeigt
-   dieselben Einstellungen wie das Skript sowie Fortschritt, Protokoll und Ergebnisse. */
+   (python offer_bildtausch.py --server). Python lädt die Bilder hoch und prüft das Ergebnis,
+   entweder direkt über die API oder über ein eigenes Chrome-Fenster. Dieses Fenster zeigt
+   dieselben Einstellungen wie das Skript sowie Fortschritt, Protokoll und Ergebnisse.
+   Das Passwort für die API geht nur an den Dienst auf diesem Rechner und wird hier nie gespeichert. */
 const BRIDGE_URL = 'http://127.0.0.1:47815';
 const BRIDGE_START_LINK = 'bsg-bildtausch:start';
 const KEY_BACKEND = 'bsg.backend.v1';
@@ -4530,10 +4533,11 @@ const BT = {
   status: { text: '', level: 'info' }, progress: { value: 0, max: 0 }, summary: null,
   pollT: 0, ui: null, sending: false, sendInfo: '', dry: false, setId: null,
   manual: {}, folderFiles: null, folderName: '',
-  prefs: Object.assign({ fields: {}, source: 'set', allSets: false, ids: '' }, LS.get(KEY_BACKEND) || {}),
+  prefs: Object.assign({ fields: {}, source: 'set', allSets: false, ids: '', via: 'chrome', apiProven: false }, LS.get(KEY_BACKEND) || {}),
 };
 const btSavePrefs = () => LS.set(KEY_BACKEND, BT.prefs);
 const btFields = () => (BT.info && BT.info.fields) || BACKEND_FIELDS;
+const btViaApi = () => BT.prefs.via === 'api';
 const btField = (key) => btFields().find((f) => f.key === key);
 const btShort = (label) => String(label).replace(/^Feature\s+/, '');
 function btParseIds(text) { const out = []; for (const m of String(text || '').match(/\d+/g) || []) if (!out.includes(m)) out.push(m); return out; }
@@ -4587,7 +4591,10 @@ async function btPoll() {
     renderBackendButton();
     return;
   }
-  if (wasBusy && !BT.busy) btFinished();
+  if (wasBusy && !BT.busy) {
+    btFinished();
+    try { BT.info = await btFetch('/api/status', {}, 1500); } catch (e) { /* nächste Abfrage merkt es */ }
+  }
   // Laufzustand gewechselt: Eingaben (Häkchen, IDs, Datei …) wieder frei- bzw. sperren
   if (BT.ui) { if (wasBusy !== BT.busy) btRender(); else btRenderLive(); }
   renderBackendButton();
@@ -4603,6 +4610,7 @@ function btEvent(e) {
 function btFinished() {
   const s = BT.summary;
   if (!s || BT.job) return;
+  if (BT.runVia === 'api' && !s.dry && s.ok > 0 && !s.failed) { BT.prefs.apiProven = true; btSavePrefs(); }
   const text = s.dry ? `Testlauf: ${s.ok} von ${s.done} Offer(s) ohne Probleme.` : `${s.ok} von ${s.total} Offer(s) erfolgreich aktualisiert${s.failed ? `, ${s.failed} mit Fehler` : ''}${s.done < s.total ? `, ${s.total - s.done} nicht bearbeitet` : ''}.`;
   toast(text, s.failed || s.done < s.total ? 'warn' : '', 6000);
 }
@@ -4663,16 +4671,16 @@ function openBackendDialog(setId) {
   if (BT.ui) return;
   BT.setId = setId || (UI.view === 'editor' ? UI.setId : (BT.setId && setById(BT.setId) ? BT.setId : (btSets()[0] || {}).id));
   if (!btSets().length && BT.prefs.source === 'set') BT.prefs.source = 'folder';
-  const ui = { conn: h('div'), src: h('div', { class: 'bt-sec' }), fields: h('div', { class: 'bt-sec' }), ids: h('div', { class: 'bt-sec' }),
+  const ui = { conn: h('div'), via: h('div', { class: 'bt-sec' }), src: h('div', { class: 'bt-sec' }), fields: h('div', { class: 'bt-sec' }), ids: h('div', { class: 'bt-sec' }),
     ctrl: h('div', { class: 'bt-ctrl' }), pb: h('div', { class: 'progress' }, h('i')), status: h('div', { class: 'bt-status', style: { marginTop: '8px' } }),
     log: h('div', { class: 'bt-log', 'aria-live': 'polite' }), results: h('div') };
   BT.ui = ui;
-  const body = h('div', null, ui.conn, ui.src, ui.fields, ui.ids, ui.ctrl, ui.pb, ui.status, ui.log, ui.results);
+  const body = h('div', null, ui.conn, ui.via, ui.src, ui.fields, ui.ids, ui.ctrl, ui.pb, ui.status, ui.log, ui.results);
   const m = modal({
     title: 'Ins Backend laden', wide: true, body,
     foot: [
       h('button', { class: 'btn ghost sm', title: 'Protokoll und Fehler-Screenshots im Explorer öffnen', onClick: () => btAction(() => btPost('/api/open', { which: 'app' })) }, icon('folder'), 'Protokoll & Screenshots'),
-      h('button', { class: 'btn ghost sm', id: 'btShutdown', title: 'Den Python-Dienst beenden (schließt auch das Chrome-Fenster des Tools)', onClick: () => btShutdown() }, 'Dienst beenden'),
+      h('button', { class: 'btn ghost sm', id: 'btShutdown', title: 'Den Python-Dienst beenden (schließt auch das Chrome-Fenster des Tools, falls offen)', onClick: () => btShutdown() }, 'Dienst beenden'),
       h('div', { class: 'spacer' }),
       h('span', { class: 'muted small' }, 'Ein laufender Vorgang geht beim Schließen weiter.'),
       h('button', { class: 'btn', onClick: () => m.close() }, 'Schließen'),
@@ -4694,9 +4702,12 @@ function btRender() {
   if (BT.online) {
     const i = BT.info || {};
     ui.conn.append(h('div', { class: 'bt-conn' }, h('span', { class: 'bt-dot ' + (BT.busy ? 'busy' : 'on') }),
-      h('span', { class: 'grow' }, h('b', null, 'Bildtausch-Dienst verbunden'), ` · Backend ${i.host || ''} · Version ${i.version || ''}`),
-      h('span', { class: 'muted' }, 'Hochladen im eigenen Chrome-Fenster des Tools – beim ersten Mal dort einloggen.')));
-    if (i.chrome && !i.chrome.found) {
+      h('span', { class: 'grow' }, h('b', null, 'Bildtausch-Dienst verbunden'), ` · Version ${i.version || ''}`)));
+    if (!btViaApi() && i.playwright === false) {
+      ui.conn.append(h('div', { class: 'note warn', style: { marginBottom: '10px' } }, icon('warn'),
+        h('span', null, 'Für den Weg über Chrome fehlt das Python-Paket „playwright“. Installieren mit ', h('code', null, 'pip install playwright'), ', danach den Dienst neu starten.')));
+    }
+    if (!btViaApi() && i.chrome && !i.chrome.found) {
       const inp = h('input', { class: 'inp grow', placeholder: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', value: i.chrome.custom || '' });
       ui.conn.append(h('div', { class: 'note warn', style: { marginBottom: '10px', alignItems: 'center' } }, icon('warn'),
         h('span', null, 'Google Chrome wurde nicht gefunden. Pfad zu chrome.exe:'), inp,
@@ -4711,6 +4722,7 @@ function btRender() {
     clearTimeout(BT.retryT);
     BT.retryT = setTimeout(() => { if (BT.ui && !BT.online) btCheck(); }, 2500);
   }
+  btRenderVia();
   // 1 · Quelle
   const sets = btSets();
   const set = btCurSet();
@@ -4785,8 +4797,59 @@ function btRender() {
     h('button', { class: 'btn', id: 'btStop', disabled: !BT.busy || BT.job !== 'run', onClick: () => btAction(() => btPost('/api/stop')) }, '■  Stopp'),
     h('label', { class: 'chk', style: { marginLeft: '8px' } }, h('input', { type: 'checkbox', checked: BT.dry, disabled: BT.busy || BT.sending, onChange: (e) => { BT.dry = e.target.checked; } }), 'Nur prüfen (Testlauf, speichert nichts)'),
     h('div', { class: 'spacer' }),
-    h('button', { class: 'btn', id: 'btLogin', disabled: !BT.online || BT.busy || BT.sending, title: 'Öffnet das Chrome-Fenster des Tools und prüft, ob du im Backend eingeloggt bist', onClick: () => { const ids = btGroups(true).flatMap((g) => g.ids); btAction(() => btPost('/api/login', { first_id: ids[0] || '' })); } }, 'Chrome öffnen / Login prüfen'));
+    h('button', { class: 'btn', id: 'btLogin', disabled: !BT.online || BT.busy || BT.sending, title: btViaApi() ? 'Meldet sich an und liest das erste eingetragene Offer – ändert nichts' : 'Öffnet das Chrome-Fenster des Tools und prüft, ob du im Backend eingeloggt bist',
+      onClick: () => { const ids = btGroups(true).flatMap((g) => g.ids); btAction(() => btPost('/api/login', { first_id: ids[0] || '', via: BT.prefs.via })); } }, btViaApi() ? 'Anmeldung prüfen' : 'Chrome öffnen / Login prüfen'));
   btRenderLive();
+}
+/** Weg ins Backend: direkt über die API oder über das Chrome-Fenster. */
+function btRenderVia() {
+  const ui = BT.ui, i = BT.info || {}, api = i.api, lock = BT.busy || BT.sending;
+  ui.via.innerHTML = '';
+  ui.via.hidden = !BT.online;
+  if (!BT.online) return;
+  const pick = (v, title, text, dis) => h('label', { class: 'chk' }, h('input', { type: 'radio', name: 'btvia', value: v, checked: BT.prefs.via === v, disabled: lock || dis,
+    onChange: () => { BT.prefs.via = v; btSavePrefs(); btRender(); } }), h('span', null, h('b', null, title), h('span', { class: 'muted small' }, ' ' + text)));
+  ui.via.append(h('h4', null, 'Weg ins Backend'),
+    h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      pick('chrome', 'Über Chrome', 'im eigenen Chrome-Fenster des Tools – beim ersten Mal dort einloggen'),
+      pick('api', 'Direkt über die API', api ? 'schneller, ohne Chrome-Fenster' : 'dafür den Bildtausch-Dienst einmal beenden und neu starten', !api)));
+  if (!btViaApi() || !api) return;
+  if (api.logged_in) {
+    ui.via.append(h('div', { class: 'bt-login' }, h('span', { style: { color: 'var(--ok)' } }, `✓ Angemeldet als ${api.user}`),
+      h('span', { class: 'muted small' }, api.saved ? 'auf diesem PC verschlüsselt gemerkt' : 'nur bis zum Beenden des Dienstes'),
+      h('button', { class: 'btn sm', id: 'btApiLogout', disabled: lock, title: 'Abmelden und die gemerkten Zugangsdaten löschen', onClick: () => btAction(() => btPost('/api/api-logout'), 'Abgemeldet.').then(() => btCheck()) }, 'Abmelden')));
+  } else {
+    // Das Formular bleibt beim Neuzeichnen dasselbe – sonst wäre das halb getippte Passwort weg.
+    if (!ui.login) ui.login = btLoginForm(api);
+    ui.via.append(ui.login);
+  }
+  if (!BT.prefs.apiProven) {
+    ui.via.append(h('div', { class: 'note warn', style: { marginTop: '8px' } }, icon('warn'),
+      h('span', null, h('b', null, 'Neu und auf diesem PC noch nicht erprobt. '), 'Bitte zuerst „Nur prüfen“ und danach einen echten Lauf mit einem einzigen Test-Offer. Der Hinweis verschwindet nach dem ersten erfolgreichen Lauf.')));
+  }
+}
+function btLoginForm(api) {
+  const stop = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  const user = h('input', { class: 'inp', id: 'btApiUser', type: 'text', placeholder: 'E-Mail (Backend-Login)', autocomplete: 'off', spellcheck: 'false', onKeydown: stop });
+  const pw = h('input', { class: 'inp', id: 'btApiPw', type: 'password', placeholder: 'Passwort', autocomplete: 'off', onKeydown: stop });
+  const keep = h('input', { type: 'checkbox', checked: !!api.can_save });
+  const btn = h('button', { class: 'btn sm primary', id: 'btApiLogin', onClick: () => go() }, 'Anmelden');
+  async function go() {
+    if (btn.disabled) return;
+    if (!user.value.trim() || !pw.value) { toast('Bitte E-Mail und Passwort eingeben.', 'err'); return; }
+    btn.disabled = true; btn.textContent = 'Anmelden …';
+    try {
+      await btPost('/api/api-login', { user: user.value.trim(), password: pw.value, remember: keep.checked }, 35000);
+      pw.value = '';
+      if (BT.ui) BT.ui.login = null;
+      toast('Für die API angemeldet.');
+    } catch (e) { toast(e.message, 'err', 8000); pw.select(); }
+    btn.disabled = false; btn.textContent = 'Anmelden';
+    btCheck();
+  }
+  return h('div', { class: 'bt-login' }, user, pw, btn,
+    api.can_save ? h('label', { class: 'chk small', title: 'Verschlüsselt mit deinem Windows-Konto; niemand sonst kann es lesen' }, keep, 'auf diesem PC merken (verschlüsselt)')
+      : h('span', { class: 'muted small' }, 'Gilt bis zum Beenden des Dienstes.'));
 }
 function btRenderLive() {
   const ui = BT.ui; if (!ui) return;
@@ -4860,6 +4923,8 @@ function btGroups(idsOnly) {
 }
 async function btStart() {
   if (!(await btCheck())) { toast('Der Bildtausch-Dienst ist nicht erreichbar.', 'err'); return; }
+  const via = BT.prefs.via;
+  if (via === 'api' && !(BT.info.api && BT.info.api.logged_in)) { toast('Bitte zuerst unter „Weg ins Backend“ anmelden.', 'err', 6000); const u = $('#btApiUser'); if (u) u.focus(); return; }
   const groups = btGroups();
   if (!groups.length || groups.every((g) => !g.ids.length)) { toast('Bitte mindestens eine Offer-ID eintragen.', 'err'); return; }
   const empty = groups.find((g) => g.ids.length && !g.items.length);
@@ -4874,7 +4939,7 @@ async function btStart() {
   };
   // Bestätigung wie im Skript
   const body = h('div', { class: 'small', style: { lineHeight: 1.6 } });
-  if (BT.dry) body.append(h('p', { style: { marginTop: 0 } }, `Testlauf für ${totalIds} Offer(s): Es wird nur geprüft, ob alle Felder gefunden werden – nichts wird hochgeladen oder gespeichert.`));
+  if (BT.dry) body.append(h('p', { style: { marginTop: 0 } }, `Testlauf für ${totalIds} Offer(s): ${via === 'api' ? 'Die Offers werden nur gelesen und auf den erwarteten Aufbau geprüft' : 'Es wird nur geprüft, ob alle Felder gefunden werden'} – nichts wird hochgeladen oder gespeichert.`));
   else body.append(h('p', { style: { marginTop: 0 } }, `In ${totalIds} Offer(s) werden Bilder ersetzt und gespeichert:`));
   for (const g of go) {
     if (go.length > 1) body.append(h('b', null, `${g.label}:`));
@@ -4884,6 +4949,10 @@ async function btStart() {
   }
   const keep = btFields().filter((f) => !go[0].items.some((it) => it.field.key === f.key));
   if (!BT.dry && keep.length) body.append(h('p', null, h('b', null, 'Bleiben unverändert: '), keep.map((f) => btShort(f.label)).join(', ')));
+  if (!BT.dry && via === 'api') {
+    body.append(h('p', { class: 'muted' }, 'Direkt über die API: Nach jedem Offer wird verglichen, ob sich nur die Bilder geändert haben. Bei einer Abweichung hält der Lauf an.'));
+    if (!BT.prefs.apiProven && totalIds > 1) body.append(h('div', { class: 'note warn' }, icon('warn'), h('span', null, h('b', null, 'Erster echter Lauf über die API auf diesem PC: '), 'besser zuerst mit einem einzigen Test-Offer ausprobieren.')));
+  }
   const ok = await new Promise((resolve) => {
     let mm;
     mm = modal({ title: BT.dry ? 'Testlauf starten?' : 'Start bestätigen', body, onClose: (v) => resolve(!!v),
@@ -4924,8 +4993,9 @@ async function btStart() {
       payload.push({ label: g.label, ids: g.ids, files, only_if_present: oip });
     }
     BT.sendInfo = 'Auftrag wird gestartet …'; btRenderLive();
-    await btPost('/api/run', { batch, dry_run: BT.dry, groups: payload, meta: { project: project.name } }, 15000);
+    await btPost('/api/run', { batch, via, dry_run: BT.dry, groups: payload, meta: { project: project.name } }, 15000);
     BT.sending = false;
+    BT.runVia = via;
     BT.busy = true; BT.job = 'run'; BT.results = []; BT.summary = null;
     btRender(); renderBackendButton();
     btPoll();

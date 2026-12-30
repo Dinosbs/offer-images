@@ -40,6 +40,12 @@ Steuerung aus dem Banner-Set-Generator (--server):
     wie hier (Bildfelder, Offer-IDs, Testlauf, Login prüfen, Stopp, Protokoll). Die Bilder
     kommen direkt aus dem Set in Zielauflösung – kein Export, kein Ordner nötig.
     Am einfachsten startet „Banner-Tool starten.bat“ Dienst und Tool zusammen.
+    Dort gibt es zwei Wege, gleiches Ergebnis:
+      Über Chrome   wie im eigenen Fenster (Ablauf siehe oben).
+      Über die API  ohne Chrome und ohne Playwright: Offer lesen -> Bilder hochladen und Größe
+                    prüfen -> speichern -> neu lesen und vergleichen. Hat sich außer den Bildern
+                    etwas geändert, hält der ganze Lauf an. Der Stand vor dem Speichern liegt in
+                    ~/.offer_bildtausch/sicherung. Alte Bilddateien werden nicht gelöscht.
     Unter Windows meldet sich der Dienst außerdem als Link „bsg-bildtausch:“ an, damit
     der Browser ihn später per Klick auf „Dienst starten“ selbst starten kann
     (abmelden: python offer_bildtausch.py --unregister).
@@ -56,22 +62,25 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import http.server
 import json
 import os
 import queue
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 try:
     import tkinter as tk
@@ -85,6 +94,8 @@ except ImportError:          # Python ohne Tk: nur der Dienst-Modus (--server) i
 # Einstellungen – hier anpassen, falls sich das Backend ändert
 # =============================================================================
 BASE_URL = "https://admin.vorteile.net"
+API_URL = "https://api.vorteile.net"                                 # nur für den direkten Weg (API)
+FILES_URL = "https://s3-eu-west-1.amazonaws.com/vorteile/"           # öffentliche Bildadressen
 EDIT_PATH = "/offer/edit/{id}"
 TAB_NAME = "Featured Images"   # Reiter mit den Bildfeldern
 SAVE_BUTTON = "Update"         # Speichern-Button unten rechts
@@ -98,19 +109,22 @@ class ImageField:
     follows: str = ""             # ohne eigenes Bild: dasselbe Bild wie dieses Feld verwenden
     only_if_present: bool = False  # beim Übernehmen (follows) nur ersetzen, wo schon ein Bild ist;
                                    # ein eigenes Bild (Datei … / Ordner) wird immer gesetzt
+    api: str = ""                 # Feldname in der API, ohne „Name“ am Ende
 
 
 # Reihenfolge = Reihenfolge in der Oberfläche. Weitere Felder (z. B. andere EN-Varianten)
 # lassen sich einfach ergänzen, z. B.:
-#   ImageField("t3_en", "Feature T3 EN (Small)", "01 T3 EN", follows="t3", only_if_present=True)
+#   ImageField("t3_en", "Feature T3 EN (Small)", "01 T3 EN", follows="t3", only_if_present=True,
+#              api="imageFeatureSmallEnglish")
 IMAGE_FIELDS = (
-    ImageField("t3", "Feature T3 (Small)", "01 T3"),
-    ImageField("t2", "Feature T2 (Medium)", "02 T2"),
-    ImageField("t1", "Feature T1 (Large)", "03 T1"),
-    ImageField("t1_logo", "Feature T1 with Logo (Large)", "04 T1 Logo"),
-    ImageField("details", "Offer Details Page", "05 Offer Details"),
-    ImageField("t4", "Feature T4 (Medium)", "06 T4"),
-    ImageField("t4_en", "Feature T4 EN (Medium)", "06 T4 EN", follows="t4", only_if_present=True),
+    ImageField("t3", "Feature T3 (Small)", "01 T3", api="imageFeatureSmall"),
+    ImageField("t2", "Feature T2 (Medium)", "02 T2", api="imageFeatureMedium"),
+    ImageField("t1", "Feature T1 (Large)", "03 T1", api="imageFeatureLarge"),
+    ImageField("t1_logo", "Feature T1 with Logo (Large)", "04 T1 Logo", api="imageFeatureT1"),
+    ImageField("details", "Offer Details Page", "05 Offer Details", api="imageOfferDetails"),
+    ImageField("t4", "Feature T4 (Medium)", "06 T4", api="imageFeatureT4"),
+    ImageField("t4_en", "Feature T4 EN (Medium)", "06 T4 EN", follows="t4", only_if_present=True,
+               api="imageFeatureT4English"),
 )
 FIELD_BY_KEY = {f.key: f for f in IMAGE_FIELDS}
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".svg")   # erlaubt laut Backend: JPEG, JPG, PNG, SVG
@@ -120,6 +134,8 @@ PROFILE_DIR = APP_DIR / "browser-profil"
 SETTINGS_FILE = APP_DIR / "einstellungen.json"
 LOG_FILE = APP_DIR / "protokoll.log"
 SCREENSHOT_DIR = APP_DIR / "fehler-screenshots"
+BACKUP_DIR = APP_DIR / "sicherung"          # Stand jedes Offers vor dem Speichern (nur API-Weg)
+CREDENTIALS_FILE = APP_DIR / "zugang.dat"   # API-Anmeldung, mit Windows-DPAPI verschlüsselt
 
 LOAD_TIMEOUT = 45     # Sekunden, bis die Bearbeitungsseite geladen sein muss
 SAVE_TIMEOUT = 180    # Sekunden für Speichern inkl. Upload
@@ -397,6 +413,102 @@ class OfferResult:
     group: str = ""              # z. B. Set-Name, wenn mehrere Sets in einem Lauf
 
 
+class BatchRunner:
+    """Gemeinsamer Ablauf beider Wege (Chrome und API): Aufträge, Fortschritt, Ergebnisse.
+    Die Unterklasse liefert _process_offer() und die Attribute out, jobs, stop_event."""
+
+    def log(self, text, level="info"):
+        self.out.put(("log", text, level))
+
+    def status(self, text, level="info"):
+        self.out.put(("status", text, level))
+
+    def submit(self, kind, **kwargs):
+        self.stop_event.clear()
+        self.jobs.put((kind, kwargs))
+
+    def shutdown(self):
+        self.stop_event.set()
+        self.jobs.put(None)
+
+    def _screenshot(self, oid):
+        """Nur beim Weg über Chrome möglich."""
+
+    def _job_run(self, ids, files, dry_run=False, only_if_present=None):
+        if only_if_present is None:      # ohne Angabe: vorsichtig – Regel für alle markierten Felder
+            only_if_present = [k for k in files if FIELD_BY_KEY[k].only_if_present]
+        return self._job_batch([{"label": "", "ids": ids, "files": files,
+                                 "only_if_present": only_if_present}], dry_run)
+
+    def _job_batch(self, groups, dry_run=False):
+        """Mehrere Aufträge nacheinander (z. B. ein Set je Bild, jedes mit eigenen Offer-IDs).
+        groups: [{"label", "ids", "files": {key: pfad}, "only_if_present": [keys]}]"""
+        total = sum(len(g["ids"]) for g in groups)
+        results = []
+        mode = "TESTLAUF – nichts wird gespeichert" if dry_run else "Bilder werden ersetzt"
+        if len(groups) == 1:
+            self.log(f"Start: {total} Offer(s), {len(groups[0]['files'])} Bild(er) – {mode}", "head")
+        else:
+            self.log(f"Start: {len(groups)} Sets, {total} Offer(s) – {mode}", "head")
+        stopped = False
+        for g in groups:
+            if len(groups) > 1 or g.get("label"):
+                self.log(f"══ {g.get('label') or 'Auftrag'}: {len(g['ids'])} Offer(s), "
+                         f"{len(g['files'])} Bild(er)", "head")
+            for oid in g["ids"]:
+                i = len(results)
+                if self.stop_event.is_set():
+                    self.log("Gestoppt – restliche Offers werden übersprungen.", "warn")
+                    stopped = True
+                    break
+                self.out.put(("progress", i, total))
+                self.status(f"Offer {i + 1} von {total}: {oid} …")
+                self.log(f"── Offer {oid}  ({i + 1}/{total})", "head")
+                try:
+                    res = self._process_offer(oid, g["files"], dry_run, g.get("only_if_present") or [])
+                except StopRequested:
+                    self.log("   Gestoppt.", "warn")
+                    stopped = True
+                    break
+                except OfferError as e:
+                    res = OfferResult(oid, ok=False, detail=str(e))
+                    self.log(f"   ✗ {e}", "error")
+                    self._screenshot(oid)
+                    if isinstance(e, HaltBatch):
+                        self.log("Lauf angehalten – die restlichen Offers bleiben unberührt.", "error")
+                        stopped = True
+                except Exception as e:
+                    if is_closed_error(e):
+                        raise
+                    res = OfferResult(oid, ok=False, detail=f"Technischer Fehler: {str(e).strip().splitlines()[0]}")
+                    self.log(f"   ✗ {res.detail}", "error")
+                    self.log(traceback.format_exc(), "debug")
+                    self._screenshot(oid)
+                res.group = g.get("label") or ""
+                results.append(res)
+                self.out.put(("result", asdict(res)))
+                if stopped:                     # angehalten (HaltBatch): kein weiteres Offer anfassen
+                    break
+            if stopped:
+                break
+
+        self.out.put(("progress", len(results), total))
+        good = [r for r in results if r.ok]
+        bad = [r for r in results if not r.ok]
+        skipped = total - len(results)
+        summary = f"Fertig: {len(good)} von {total} Offer(s) erfolgreich"
+        if bad:
+            summary += f", {len(bad)} mit Fehler"
+        if skipped:
+            summary += f", {skipped} nicht bearbeitet"
+        self.log("═" * 50, "head")
+        self.log(summary, "warn" if (bad or skipped) else "ok")
+        for r in bad:
+            self.log(f"   ✗ {r.offer_id}: {r.detail}", "error")
+        self.status(summary + ".", "warn" if (bad or skipped) else "ok")
+        return results
+
+
 class NetTracker:
     """Beobachtet die Anfragen der Seite – so wissen wir, wann Upload und Speichern
     wirklich fertig sind und ob der Server einen Fehler gemeldet hat.
@@ -479,7 +591,7 @@ class NetTracker:
         return now - (self.last_write if writes_only else self.last)
 
 
-class BrowserWorker(threading.Thread):
+class BrowserWorker(BatchRunner, threading.Thread):
     def __init__(self, out: queue.Queue, base_url: str = BASE_URL, headless: bool = False,
                  profile_dir: Path = PROFILE_DIR, chrome_path=None):
         super().__init__(daemon=True, name="browser-worker")
@@ -498,21 +610,6 @@ class BrowserWorker(threading.Thread):
         self.net = None
         self.proc = None
         self._disconnected = True
-
-    # ---------------------------------------------------------------- Kommunikation
-    def log(self, text, level="info"):
-        self.out.put(("log", text, level))
-
-    def status(self, text, level="info"):
-        self.out.put(("status", text, level))
-
-    def submit(self, kind, **kwargs):
-        self.stop_event.clear()
-        self.jobs.put((kind, kwargs))
-
-    def shutdown(self):
-        self.stop_event.set()
-        self.jobs.put(None)
 
     # ---------------------------------------------------------------- Hauptschleife
     def run(self):
@@ -1060,74 +1157,553 @@ class BrowserWorker(threading.Thread):
         self.status("Eingeloggt ✓ – bereit.", "ok")
         return True
 
-    def _job_run(self, ids, files, dry_run=False, only_if_present=None):
-        if only_if_present is None:      # ohne Angabe: vorsichtig – Regel für alle markierten Felder
-            only_if_present = [k for k in files if FIELD_BY_KEY[k].only_if_present]
-        return self._job_batch([{"label": "", "ids": ids, "files": files,
-                                 "only_if_present": only_if_present}], dry_run)
+
+# =============================================================================
+# Direkter Weg über die API (ohne Chrome)
+# =============================================================================
+# Ermittelt aus dem Quellcode der Admin-Oberfläche (Bearbeiten-Formular der Offers, Dezember 2026):
+#   Lesen      GET   /offer/offer/<id>
+#   Hochladen  POST  /file/upload      entityName=offerOffer, fieldName=<feld>Name, file
+#   Speichern  PATCH /offer/offer/<id> {"original": <gerade gelesen>, "data": <Formularfelder>}
+# „data“ enthält genau die Felder, die auch das Formular schickt – nicht den ganzen Datensatz.
+OFFER_ENTITY = "offerOffer"
+OFFER_SWITCHES = ("isLive", "hidden", "restricted", "directLink", "disableCrossSelling")
+OFFER_TEXTS = (
+    "title", "title2", "type", "comment", "description", "description2", "shortDescription",
+    "shortDescription2", "teaserDescription", "teaserDescription2", "teaserMedium", "teaserMedium2",
+    "howTo", "howTo2", "benefits", "benefits2", "conditions", "conditions2", "tags", "tags2",
+    "discount", "discountText", "discountText2", "extensionUrls", "insertTrackingFrame",
+    "createdByExternalAdmin", "imageAltText", "imageAltText2")
+OFFER_NUMBERS = ("sortOrder", "daysFlaggedNew", "expireBadgeVisibleDays")
+OFFER_DATES = ("validFrom", "expiresAt")
+OFFER_RELATIONS = ("provider", "partner", "gallery", "brand")
+OFFER_IMAGES = (
+    "imageFeatureSmall", "imageFeatureSmallEnglish", "imageFeatureMedium", "imageFeatureMediumEnglish",
+    "imageFeatureLarge", "imageFeatureLargeEnglish", "imageFeatureT1", "imageFeatureT1English",
+    "imageFeatureSquare", "imageOfferDetails", "imageFeatureT4", "imageFeatureT4English",
+    "imageFeatureSkyscraper", "imageFeatureSkyscraperEnglish")
+CONFLICT_RE = re.compile(r"cannot receive your updates|has updated the form", re.I)
+
+
+class ApiError(Exception):
+    """status 0 = keine (vollständige) Antwort vom Server."""
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class LoginRejected(ApiError):
+    pass
+
+
+class HaltBatch(OfferError):
+    """Schwerer Fehler: Das Offer gilt als fehlgeschlagen UND der ganze Lauf wird angehalten."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Weiterleitungen nicht folgen – sonst ginge der Anmelde-Token evtl. an einen anderen Server."""
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class ApiClient:
+    def __init__(self, user, password, api_url=API_URL, files_url=FILES_URL):
+        self.user, self.password = user, password
+        self.api_url = api_url.rstrip("/")
+        self.files_url = files_url.rstrip("/") + "/"
+        self.token = None
+        self._opener = urllib.request.build_opener(_NoRedirect)
+
+    # ---------------------------------------------------------------- Anfragen
+    def _clean(self, text) -> str:
+        """Fehlertext kürzen; Passwort und Token dürfen nie im Protokoll landen."""
+        text = str(text or "")
+        for secret in (self.password, self.token):
+            if secret:
+                text = text.replace(secret, "•••")
+        return re.sub(r"\s+", " ", text).strip()[:300]
+
+    def _send(self, method, path, body=None, content_type=None, auth=True, timeout=60):
+        headers = {"Interface": "admin.vorteile.net", "employer": "1", "domain": ".vorteile.net",
+                   "Accept": "application/json", "Origin": BASE_URL, "Referer": BASE_URL + "/",
+                   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) OfferBildtausch"}
+        if auth:
+            headers["Authorization"] = f"Bearer {self.token}"
+        if body is not None and content_type is None:
+            body, content_type = json.dumps(body, ensure_ascii=False).encode("utf-8"), "application/json"
+        if content_type:
+            headers["Content-Type"] = content_type
+        req = urllib.request.Request(self.api_url + path, data=body, method=method, headers=headers)
+        try:
+            with self._opener.open(req, timeout=timeout) as r:
+                raw = r.read()
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", "replace")
+            try:
+                j = json.loads(raw)
+                msg = j.get("message") or j.get("detail") or raw
+            except (ValueError, AttributeError):
+                msg = raw if not raw.lstrip().startswith("<") else ""
+            raise ApiError(e.code, self._clean(msg) or f"HTTP {e.code}") from None
+        except (OSError, http.client.HTTPException) as e:        # inkl. URLError und Zeitüberschreitung
+            reason = getattr(e, "reason", None) or e
+            raise ApiError(0, f"Keine Antwort von {urlparse(self.api_url).hostname}: "
+                              f"{self._clean(reason) or type(e).__name__}") from None
+        if not raw.strip():
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise ApiError(0, "Unerwartete Antwort der API (kein JSON).") from None
+
+    def login(self):
+        self.token = None
+        try:
+            d = self._send("POST", "/token", {"grant_type": "password", "username": self.user,
+                                              "password": self.password}, auth=False, timeout=30)
+        except ApiError as e:
+            if e.status in (400, 401, 422):
+                raise LoginRejected(e.status, "Anmeldung abgelehnt – bitte E-Mail und Passwort prüfen "
+                                              f"(Meldung: {e.message}).") from None
+            raise
+        self.token = isinstance(d, dict) and (d.get("token") or d.get("access_token")) or None
+        if not self.token:
+            raise ApiError(0, "Die Anmeldung lieferte keinen Token – die API hat sich offenbar geändert.")
+
+    def call(self, method, path, body=None, content_type=None, timeout=60):
+        if not self.token:
+            self.login()
+        try:
+            return self._send(method, path, body, content_type, timeout=timeout)
+        except ApiError as e:
+            if e.status != 401:
+                raise
+        self.login()                                             # Token abgelaufen: einmal neu anmelden
+        return self._send(method, path, body, content_type, timeout=timeout)
+
+    # ---------------------------------------------------------------- Offers und Dateien
+    def get_offer(self, oid) -> dict:
+        o = self.call("GET", f"/offer/offer/{oid}")
+        if not isinstance(o, dict) or str(o.get("id")) != str(oid):
+            raise ApiError(0, f"Offer {oid} wurde nicht gefunden.")
+        return o
+
+    def patch_offer(self, oid, original, data):
+        return self.call("PATCH", f"/offer/offer/{oid}", {"original": original, "data": data}, timeout=120)
+
+    def upload(self, field_name, filename, data: bytes) -> str:
+        """Datei hochladen. Ändert am Offer noch nichts. Ergebnis: Pfad der Datei."""
+        ext = Path(filename).suffix.lower()
+        mime = {".png": "image/png", ".svg": "image/svg+xml"}.get(ext, "image/jpeg")
+        boundary = "----bildtausch" + os.urandom(12).hex()
+        parts = []
+        for k, v in (("entityName", OFFER_ENTITY), ("fieldName", field_name)):
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                      f"Content-Type: {mime}\r\n\r\n").encode() + data + b"\r\n")
+        parts.append(f"--{boundary}--\r\n".encode())
+        res = self.call("POST", "/file/upload", b"".join(parts), f"multipart/form-data; boundary={boundary}",
+                        timeout=UPLOAD_TIMEOUT)
+        path = res.get("file") if isinstance(res, dict) else None
+        if not path or not isinstance(path, str):
+            raise ApiError(0, "Der Upload lieferte keinen Dateipfad.")
+        return path
+
+    def fetch_file(self, path) -> bytes:
+        """Öffentliche Bilddatei laden (ohne Anmeldung)."""
+        req = urllib.request.Request(self.files_url + quote(path.lstrip("/")),
+                                     headers={"User-Agent": "Mozilla/5.0 OfferBildtausch"})
+        try:
+            with self._opener.open(req, timeout=60) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            raise ApiError(e.code, f"HTTP {e.code}") from None
+        except (OSError, http.client.HTTPException) as e:
+            raise ApiError(0, self._clean(getattr(e, "reason", None) or e)) from None
+
+
+def image_size(data: bytes):
+    """(Breite, Höhe) aus PNG- oder JPEG-Daten, sonst None (z. B. SVG)."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        return struct.unpack(">II", data[16:24])
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 < len(data):
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            m = data[i + 1]
+            if m == 0xFF:
+                i += 1
+            elif m == 0x01 or 0xD0 <= m <= 0xD8:
+                i += 2
+            elif 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                h, w = struct.unpack(">HH", data[i + 5:i + 9])
+                return w, h
+            else:
+                i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
+    return None
+
+
+def image_path(offer: dict, f: ImageField):
+    """Aktueller Bildpfad eines Feldes oder None (leer oder nur ein Ordner = kein Bild gesetzt)."""
+    p = offer.get(f.api + "Name")
+    return p if isinstance(p, str) and p.strip() and not p.endswith("/") else None
+
+
+def _form_date(key, v):
+    """Datum so, wie es das Formular schickt: „JJJJ-MM-TT“ bzw. „JJJJ-MM-TT HH:MM“.
+    Die Oberfläche lässt eine vorhandene Uhrzeit weg – hier bleibt sie erhalten."""
+    if v is None or v == "":
+        return None
+    m = re.match(r"^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d)(?::(\d\d))?)?", v) if isinstance(v, str) else None
+    if not m:
+        raise OfferError(f"Datum „{key}“ hat ein unerwartetes Format ({str(v)[:40]}) – nichts gespeichert.")
+    day, hm, sec = m.group(1), m.group(2), m.group(3)
+    if sec and sec != "00":
+        return f"{day} {hm}:{sec}"
+    return f"{day} {hm}" if hm and hm != "00:00" else day
+
+
+def _relation_id(key, v):
+    if v is None or v == "":
+        return None
+    if isinstance(v, dict) and v.get("id") is not None:
+        return v["id"]
+    if isinstance(v, (int, str)) and not isinstance(v, bool):
+        return v
+    raise OfferError(f"Feld „{key}“ hat eine unerwartete Form – nichts gespeichert. "
+                     "Die API hat sich offenbar geändert.")
+
+
+def build_offer_data(o: dict) -> dict:
+    """„data“ für das PATCH: dieselben Felder und Umwandlungen wie im Bearbeiten-Formular."""
+    if "title" not in o or not any(b + "Name" in o for b in OFFER_IMAGES):
+        raise OfferError("Das Offer kommt in unerwarteter Form aus der API – nichts gespeichert.")
+    data = {}
+    for k in OFFER_SWITCHES:
+        data[k] = False if o.get(k) is None else o[k]
+    for k in OFFER_TEXTS:
+        data[k] = "" if o.get(k) is None else o[k]
+    for k in OFFER_NUMBERS:
+        v = o.get(k)
+        data[k] = int(v) if isinstance(v, str) and re.fullmatch(r"\s*-?\d+\s*", v) else (v or 0)
+    for k in OFFER_DATES:
+        data[k] = _form_date(k, o.get(k))
+    for k in OFFER_RELATIONS:
+        data[k] = _relation_id(k, o.get(k))
+    ref = _relation_id("referenceOffer", o.get("referenceOffer"))
+    data["referenceOffer"] = "" if ref is None else ref
+    data["categories"] = [{"id": _relation_id("categories", c)} for c in (o.get("categories") or [])]
+    data["categories_selector"] = -3
+    for b in OFFER_IMAGES:
+        if b + "Name" in o:
+            data[b] = data[b + "Name"] = o[b + "Name"]
+    return data
+
+
+def _normal(v):
+    """Vergleichsform: leer = leer (null, "", false, 0, []), Listen von Objekten nach ID sortiert."""
+    if isinstance(v, dict):
+        return {k: n for k, n in ((k, _normal(x)) for k, x in v.items()) if n is not None} or None
+    if isinstance(v, list):
+        items = [_normal(x) for x in v]
+        if items and all(isinstance(x, dict) and "id" in x for x in items):
+            items.sort(key=lambda x: str(x["id"]))
+        return items or None
+    return None if v is None or v == "" or v == 0 else v          # v == 0 gilt auch für False
+
+
+def unexpected_changes(before: dict, after: dict, paths: dict) -> list:
+    """Alles, was sich außer den Bildern (und Zeitstempel/Bearbeiter) geändert hat.
+    paths: {API-Feld: (alter Pfad, neuer Pfad)}. Ergebnis: [(Feld, vorher, nachher)]"""
+    allowed = {"updatedAt", "author"}
+    for base in paths:
+        allowed |= {base, base + "Name"}
+
+    def moved(v):              # abgeleitete Felder, die denselben Bildpfad enthalten (z. B. ganze URL)
+        if isinstance(v, str):
+            for old, new in paths.values():
+                if old:
+                    v = v.replace(old, new)
+        return v
+
+    out = []
+    for k in sorted(set(before) | set(after)):
+        a, b = _normal(before.get(k)), _normal(after.get(k))
+        if k not in allowed and a != b and moved(a) != b:
+            out.append((k, before.get(k), after.get(k)))
+    return out
+
+
+def short_value(v) -> str:
+    s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    s = re.sub(r"\s+", " ", s)
+    return f"„{s[:77]}…“" if len(s) > 78 else f"„{s}“"
+
+
+class ApiWorker(BatchRunner, threading.Thread):
+    """Erledigt dieselben Aufträge wie BrowserWorker, aber direkt über die API."""
+
+    def __init__(self, out: queue.Queue, client: ApiClient):
+        super().__init__(daemon=True, name="api-worker")
+        self.out = out
+        self.client = client
+        self.jobs = queue.Queue()
+        self.stop_event = threading.Event()
+
+    def run(self):
+        while True:
+            item = self.jobs.get()
+            if item is None:
+                break
+            kind, kwargs = item
+            result = None
+            try:
+                if kind == "login":
+                    result = self._job_login(**kwargs)
+                elif kind == "batch":
+                    result = self._job_batch(**kwargs)
+            except LoginRejected as e:
+                self.out.put(("api_login", False))
+                self.log(f"✗ {e}", "error")
+                self.status("Anmeldung abgelehnt – bitte im Fenster neu anmelden.", "error")
+            except (ApiError, OfferError) as e:
+                self.log(f"✗ {e}", "error")
+                self.status(str(e), "error")
+            except Exception as e:
+                self.log(f"Fehler: {e}", "error")
+                self.log(traceback.format_exc(), "debug")
+                self.status("Fehler – siehe Protokoll.", "error")
+            finally:
+                self.out.put(("job_done", kind, result))
+
+    def _job_login(self, first_id=None):
+        self.client.login()
+        if first_id:
+            o = self._read(first_id)
+            self.log(f"Angemeldet ✓ – Offer {first_id} „{o.get('title') or ''}“ ist lesbar.", "ok")
+        else:
+            self.log("Angemeldet ✓", "ok")
+        self.status("Angemeldet ✓ – bereit.", "ok")
+        return True
 
     def _job_batch(self, groups, dry_run=False):
-        """Mehrere Aufträge nacheinander (z. B. ein Set je Bild, jedes mit eigenen Offer-IDs).
-        groups: [{"label", "ids", "files": {key: pfad}, "only_if_present": [keys]}]"""
-        total = sum(len(g["ids"]) for g in groups)
-        results = []
-        mode = "TESTLAUF – nichts wird gespeichert" if dry_run else "Bilder werden ersetzt"
-        if len(groups) == 1:
-            self.log(f"Start: {total} Offer(s), {len(groups[0]['files'])} Bild(er) – {mode}", "head")
-        else:
-            self.log(f"Start: {len(groups)} Sets, {total} Offer(s) – {mode}", "head")
-        stopped = False
-        for g in groups:
-            if len(groups) > 1 or g.get("label"):
-                self.log(f"══ {g.get('label') or 'Auftrag'}: {len(g['ids'])} Offer(s), "
-                         f"{len(g['files'])} Bild(er)", "head")
-            for oid in g["ids"]:
-                i = len(results)
-                if self.stop_event.is_set():
-                    self.log("Gestoppt – restliche Offers werden übersprungen.", "warn")
-                    stopped = True
-                    break
-                self.out.put(("progress", i, total))
-                self.status(f"Offer {i + 1} von {total}: {oid} …")
-                self.log(f"── Offer {oid}  ({i + 1}/{total})", "head")
-                try:
-                    res = self._process_offer(oid, g["files"], dry_run, g.get("only_if_present") or [])
-                except StopRequested:
-                    self.log("   Gestoppt.", "warn")
-                    stopped = True
-                    break
-                except OfferError as e:
-                    res = OfferResult(oid, ok=False, detail=str(e))
-                    self.log(f"   ✗ {e}", "error")
-                    self._screenshot(oid)
-                except Exception as e:
-                    if is_closed_error(e):
-                        raise
-                    res = OfferResult(oid, ok=False, detail=f"Technischer Fehler: {str(e).strip().splitlines()[0]}")
-                    self.log(f"   ✗ {res.detail}", "error")
-                    self.log(traceback.format_exc(), "debug")
-                    self._screenshot(oid)
-                res.group = g.get("label") or ""
-                results.append(res)
-                self.out.put(("result", asdict(res)))
-            if stopped:
-                break
+        self.client.login()        # vorab: falsche Zugangsdaten sollen nicht bei jedem Offer scheitern
+        return super()._job_batch(groups, dry_run)
 
-        self.out.put(("progress", len(results), total))
-        good = [r for r in results if r.ok]
-        bad = [r for r in results if not r.ok]
-        skipped = total - len(results)
-        summary = f"Fertig: {len(good)} von {total} Offer(s) erfolgreich"
+    # ---------------------------------------------------------------- Bausteine
+    def _read(self, oid, tries=3) -> dict:
+        for n in range(1, tries + 1):
+            try:
+                return self.client.get_offer(oid)
+            except LoginRejected as e:
+                raise HaltBatch(str(e)) from None
+            except ApiError as e:
+                if e.status == 403:
+                    raise OfferError(f"Keine Berechtigung, Offer {oid} zu lesen (HTTP 403).") from None
+                if n == tries or 0 < e.status < 500:
+                    raise OfferError(f"Offer {oid} konnte nicht gelesen werden: {e.message}") from None
+                time.sleep(1.5 * n)
+
+    def _backup(self, oid, original):
+        folder = BACKUP_DIR / f"{datetime.now():%Y-%m-%d}"
+        path = folder / f"{oid}_{datetime.now():%H%M%S}.json"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(original, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError as e:
+            raise OfferError(f"Sicherung konnte nicht geschrieben werden, daher nichts gespeichert: {e}") from None
+        return path
+
+    def _upload(self, oid, f, path) -> str:
+        """Ein Bild hochladen und prüfen, ob es vollständig und in richtiger Größe angekommen ist."""
+        raw = Path(path).read_bytes()
+        stem = re.sub(r"[^A-Za-z0-9]+", "-", Path(path).stem).strip("-")[:80] or f.key
+        # Offer-ID im Namen: So teilen sich nie zwei Offers dieselbe Datei. Sonst nähme ein späterer
+        # Bildwechsel in der Oberfläche (die alte Dateien löscht) dem anderen Offer das Bild weg.
+        name = f"{stem}-{oid}{Path(path).suffix.lower()}"
+        for n in (1, 2, 3):
+            try:
+                new = self.client.upload(f.api + "Name", name, raw)
+                break
+            except LoginRejected as e:
+                raise HaltBatch(str(e)) from None
+            except ApiError as e:
+                if n == 3 or 0 < e.status < 500:
+                    raise OfferError(f"{f.label}: Upload fehlgeschlagen – {e.message}") from None
+                time.sleep(1.5 * n)
+        for n in (1, 2, 3, 4):
+            try:
+                got = self.client.fetch_file(new)
+                break
+            except ApiError as e:
+                if n == 4:
+                    raise OfferError(f"{f.label}: Das hochgeladene Bild ist nicht abrufbar ({e.message}) – "
+                                     "Offer nicht geändert.") from None
+                time.sleep(0.8 * n)
+        want, have = image_size(raw), image_size(got)
+        if not got or (want and have and tuple(want) != tuple(have)):
+            size = f"{have[0]} × {have[1]} statt {want[0]} × {want[1]} px" if got else "leere Datei"
+            raise OfferError(f"{f.label}: Das Bild kam falsch an ({size}) – Offer nicht geändert.")
+        dims = f", {want[0]} × {want[1]} px" if want else ""
+        self.log(f"   {f.label}  ←  {Path(path).name} ({human_size(len(raw))}{dims})")
+        return new
+
+    # ---------------------------------------------------------------- ein Offer
+    def _process_offer(self, oid, files: dict, dry_run: bool, only_if_present=()) -> OfferResult:
+        original = self._read(oid)
+        name = str(original.get("title") or "")
+        self.log(f"   Gelesen: „{name}“")
+        fields = [f for f in IMAGE_FIELDS if f.key in files]
+        no_api = [f.label for f in fields if not f.api]
+        if no_api:
+            raise OfferError("Für diese Bildfelder ist kein API-Feld hinterlegt: " + ", ".join(no_api))
+        # „Feature T4 EN“ mit übernommenem T4-Bild nur ersetzen, wo das Offer dort schon ein Bild hat
+        skipped = [f for f in fields if f.key in only_if_present and not image_path(original, f)]
+        for f in skipped:
+            self.log(f"   {f.label}: hat kein Bild – {'würde übersprungen' if dry_run else 'übersprungen'}")
+        fields = [f for f in fields if f not in skipped]
+        note = f" ({', '.join(f.label for f in skipped)} leer – übersprungen)" if skipped else ""
+        data = build_offer_data(original)              # schlägt bei unerwarteter Form schon hier fehl
+
+        if dry_run:
+            for f in fields:
+                self.log(f"   {f.label}: aktuell {file_part(image_path(original, f))}")
+            missing = [k for k in data if k not in original and k != "categories_selector"
+                       and k not in OFFER_IMAGES]
+            if missing:
+                self.log("   Hinweis: Die API liefert diese Felder nicht mit, sie werden leer gesendet "
+                         f"(wie in der Oberfläche): {', '.join(missing)}", "warn")
+            self.log("   ✓ Offer lesbar, Aufbau wie erwartet – Testlauf, nichts geändert.", "ok")
+            return OfferResult(oid, name, True, "Testlauf: Offer lesbar, Aufbau passt" + note)
+        if not fields:
+            return OfferResult(oid, name, True, "nichts zu ersetzen" + note)
+
+        # 1) Hochladen und kontrollieren. Bis hier ist am Offer noch nichts geändert.
+        self.status(f"Offer {oid}: Bilder werden hochgeladen …")
+        new = {f.key: self._upload(oid, f, files[f.key]) for f in fields}
+
+        # 2) Unmittelbar vor dem Speichern frisch lesen, sichern, speichern
+        self.status(f"Offer {oid}: speichere …")
+        unclear = None
+        for attempt in (1, 2):
+            original = self._read(oid)
+            todo = [f for f in fields if image_path(original, f) != new[f.key]]
+            if not todo:
+                self.log("   ✓ Das Offer hat bereits genau diese Bilder.", "ok")
+                return OfferResult(oid, name, True, "hatte bereits diese Bilder" + note)
+            data = build_offer_data(original)
+            for f in todo:
+                data[f.api] = data[f.api + "Name"] = new[f.key]
+            backup = self._backup(oid, original)
+            try:
+                self.client.patch_offer(oid, original, data)
+                break
+            except LoginRejected as e:
+                raise HaltBatch(str(e)) from None
+            except ApiError as e:
+                if e.status == 400 and CONFLICT_RE.search(e.message) and attempt == 1:
+                    self.log("   Jemand hat das Offer gerade geändert – wird neu gelesen …", "warn")
+                    time.sleep(1.5)
+                    continue
+                if e.status == 0 or e.status >= 500:
+                    unclear = e.message             # evtl. trotzdem gespeichert: die Kontrolle entscheidet
+                    break
+                if e.status == 403:
+                    raise HaltBatch("Keine Berechtigung, Offers zu speichern (HTTP 403).") from None
+                raise OfferError(f"Speichern abgelehnt: {e.message}") from None
+
+        # 3) Kontrolle: neu lesen und mit dem Stand davor vergleichen
+        self.status(f"Offer {oid}: prüfe …")
+        try:
+            after = self._read(oid)
+        except OfferError as e:
+            raise HaltBatch(f"Gespeichert, aber die Kontrolle war nicht möglich: {e}") from None
+        paths = {f.api: (image_path(original, f), new[f.key]) for f in todo}
+        odd = unexpected_changes(original, after, paths)
+        bad = [f for f in todo if image_path(after, f) != new[f.key]]
+        if unclear and len(bad) == len(todo) and not odd:
+            raise OfferError(f"Speichern fehlgeschlagen: {unclear}")
+        for f in todo:
+            if f in bad:
+                self.log(f"   ✗ {f.label}: NICHT ersetzt (weiterhin {file_part(image_path(after, f))})", "error")
+            else:
+                self.log(f"   ✓ {f.label}: ersetzt ({file_part(new[f.key])})", "ok")
+        if odd:
+            for k, a, b in odd[:12]:
+                self.log(f"   ! „{k}“ hat sich mitgeändert: {short_value(a)} → {short_value(b)}", "error")
+            self.log(f"   Stand vor dem Speichern: {backup}", "warn")
+            raise HaltBatch("Unerwartet geändert: " + ", ".join(k for k, _, _ in odd[:6])
+                            + (" …" if len(odd) > 6 else "")
+                            + " – bitte dieses Offer im Backend prüfen, bevor es weitergeht.")
         if bad:
-            summary += f", {len(bad)} mit Fehler"
-        if skipped:
-            summary += f", {skipped} nicht bearbeitet"
-        self.log("═" * 50, "head")
-        self.log(summary, "warn" if (bad or skipped) else "ok")
-        for r in bad:
-            self.log(f"   ✗ {r.offer_id}: {r.detail}", "error")
-        self.status(summary + ".", "warn" if (bad or skipped) else "ok")
-        return results
+            raise OfferError(f"{len(bad)} von {len(todo)} Bild(ern) nicht ersetzt: " + ", ".join(f.label for f in bad))
+        return OfferResult(oid, name, True, f"{len(todo)} Bild(er) ersetzt, sonst nichts geändert" + note)
+
+
+class Credentials:
+    """Zugangsdaten für die API: verschlüsselt mit Windows-DPAPI (nur dieser Benutzer auf diesem PC
+    kann sie lesen). Ohne Windows bleiben sie nur bis zum Beenden des Dienstes im Speicher."""
+    ENTROPY = b"offer_bildtausch/api/v1"
+    can_save = sys.platform == "win32"
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def _dpapi(self, data: bytes, protect: bool) -> bytes:
+        import ctypes
+        from ctypes import wintypes
+
+        class Blob(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.c_void_p)]
+
+        def blob(raw):
+            buf = ctypes.create_string_buffer(raw, len(raw))
+            return Blob(len(raw), ctypes.cast(buf, ctypes.c_void_p)), buf      # buf muss am Leben bleiben
+
+        crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+        ptr = ctypes.POINTER(Blob)
+        fn.argtypes = [ptr, ctypes.c_void_p, ptr, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ptr]
+        fn.restype = wintypes.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        src, _keep1 = blob(data)
+        ent, _keep2 = blob(self.ENTROPY)
+        out = Blob()
+        if not fn(ctypes.byref(src), None, ctypes.byref(ent), None, None, 0x1, ctypes.byref(out)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return ctypes.string_at(out.pbData, out.cbData)
+        finally:
+            kernel32.LocalFree(out.pbData)
+
+    def load(self):
+        if not self.can_save or not self.path.is_file():
+            return None
+        try:
+            d = json.loads(self._dpapi(self.path.read_bytes(), False).decode("utf-8"))
+            return d["user"], d["password"]
+        except Exception:
+            return None                     # anderer Benutzer/PC oder beschädigt: einfach neu anmelden
+
+    def save(self, user, password) -> bool:
+        if not self.can_save:
+            return False
+        raw = json.dumps({"user": user, "password": password}).encode("utf-8")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_bytes(self._dpapi(raw, True))
+        return True
+
+    def clear(self):
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
 
 # =============================================================================
 # Oberfläche
@@ -1627,11 +2203,12 @@ class App:
 # =============================================================================
 # Dienst-Modus: Steuerung aus dem Banner-Set-Generator (Browser)
 # =============================================================================
-APP_VERSION = "2.0"
+APP_VERSION = "2.1"
 SERVER_PORT = 47815                   # muss zum Banner-Set-Generator passen
 PROTOCOL = "bsg-bildtausch"           # Link, mit dem der Browser den Dienst starten kann
 TRANSFER_DIR = APP_DIR / "uebergabe"  # vom Browser übergebene Bilder (je Lauf ein Ordner)
 KEEP_TRANSFERS = 30                   # so viele Übergabe-Ordner bleiben zur Nachverfolgung
+KEEP_BACKUPS = 1000                   # so viele Offer-Sicherungen (API-Weg) bleiben erhalten
 MAX_UPLOAD = 200 * 1024 * 1024        # größte einzelne Bilddatei
 MAX_EVENTS = 5000                     # Protokollzeilen, die der Browser abholen kann
 
@@ -1649,18 +2226,25 @@ def safe_name(name: str) -> str:
 
 
 class Bridge:
-    """Nimmt Aufträge aus dem Browser an und reicht sie an den BrowserWorker weiter.
+    """Nimmt Aufträge aus dem Browser an und reicht sie weiter: an den ApiWorker (direkt über die
+    API) oder an den BrowserWorker (über Chrome), je nach Auswahl im Fenster „Ins Backend“.
     Der Browser holt Status, Fortschritt, Protokoll und Ergebnisse regelmäßig ab."""
 
     def __init__(self, base_url=BASE_URL, headless=False, profile_dir=PROFILE_DIR, chrome_path=None,
-                 port=SERVER_PORT):
+                 port=SERVER_PORT, api_url=API_URL, files_url=FILES_URL):
         self.base_url = base_url.rstrip("/")
+        self.api_url, self.files_url = api_url, files_url
         self.headless = headless
         self.profile_dir = Path(profile_dir)
         self.chrome_override = chrome_path
         self.port = port
         self.q = queue.Queue()
-        self.worker = None
+        self.worker = None               # BrowserWorker
+        self.api_worker = None
+        self.active = None               # der Worker des laufenden Vorgangs
+        self.credentials = Credentials(CREDENTIALS_FILE)
+        self.api = None                  # ApiClient, sobald Zugangsdaten da sind
+        self.api_saved = False
         self.lock = threading.Lock()
         self.events = []                 # {"i", "t", "kind", "text", "level", ...}
         self.ev_base = 0                 # Index des ersten noch gehaltenen Eintrags
@@ -1675,8 +2259,12 @@ class Bridge:
         self.httpd = None
         self.started = time.time()
         self.settings = self._load_settings()
+        known = self.credentials.load()
+        if known:
+            self.api, self.api_saved = ApiClient(*known, api_url=api_url, files_url=files_url), True
         threading.Thread(target=self._collect, daemon=True, name="bridge-collector").start()
         self._cleanup_transfers()
+        self._cleanup_backups()
 
     # ---------------------------------------------------------------- Einstellungen (geteilt mit dem Fenster-Modus)
     def _load_settings(self):
@@ -1701,6 +2289,15 @@ class Bridge:
             return
         for p in dirs[KEEP_TRANSFERS:]:
             shutil.rmtree(p, ignore_errors=True)
+
+    def _cleanup_backups(self):
+        """Nur die eigenen Sicherungen (<Offer-ID>_<Uhrzeit>.json), älteste zuerst."""
+        try:
+            files = sorted(BACKUP_DIR.glob("????-??-??/*_??????.json"), key=lambda p: (p.parent.name, p.stat().st_mtime))
+            for p in files[:-KEEP_BACKUPS]:
+                p.unlink()
+        except OSError:
+            pass
 
     # ---------------------------------------------------------------- Rückmeldungen des Workers
     def _add(self, kind, text="", level="info", **extra):
@@ -1740,6 +2337,8 @@ class Bridge:
                     self._add("status", msg[1], msg[2])
                 elif kind == "progress":
                     self.progress = {"value": msg[1], "max": msg[2]}
+                elif kind == "api_login" and not msg[1]:
+                    self.api, self.api_saved = None, False      # abgelehnt: im Fenster neu anmelden
                 elif kind == "attention":
                     self._add("attention", "Bitte im Chrome-Fenster des Tools einloggen.", "error")
                 elif kind == "result":
@@ -1771,12 +2370,71 @@ class Bridge:
             self.worker.start()
         else:
             self.worker.chrome_path = exe
+        return self.worker
 
-    def _begin(self, job):
+    def _ensure_api_worker(self):
+        if self.api is None:
+            raise BridgeError("Für den direkten Weg über die API bitte zuerst im Fenster anmelden.", 409)
+        if self.api_worker is None or not self.api_worker.is_alive():
+            self.api_worker = ApiWorker(self.q, self.api)
+            self.api_worker.start()
+        self.api_worker.client = self.api
+        return self.api_worker
+
+    def _start(self, job, via):
+        """Vorgang reservieren und den passenden Worker bereitstellen."""
+        if via not in ("api", "chrome"):
+            raise BridgeError(f"Unbekannter Weg: {via}")
         with self.lock:
             if self.busy:
                 raise BridgeError("Es läuft bereits ein Vorgang – bitte warten oder „Stopp“.", 409)
             self.busy, self.job = True, job
+        try:
+            if via == "chrome" and not playwright_available():
+                raise BridgeError("Für den Weg über Chrome fehlt das Python-Paket „playwright“ "
+                                  "(pip install playwright). Der direkte Weg über die API braucht es nicht.", 409)
+            self.active = self._ensure_api_worker() if via == "api" else self._ensure_worker()
+        except Exception:
+            with self.lock:
+                self.busy, self.job = False, None
+            raise
+        return self.active
+
+    # ---------------------------------------------------------------- Anmeldung für die API
+    def api_login(self, data):
+        user, password = str(data.get("user") or "").strip(), str(data.get("password") or "")
+        if not user or not password:
+            raise BridgeError("Bitte E-Mail und Passwort eingeben.")
+        if self.busy:
+            raise BridgeError("Es läuft gerade ein Vorgang – bitte warten.", 409)
+        client = ApiClient(user, password, self.api_url, self.files_url)
+        try:
+            client.login()
+        except ApiError as e:
+            raise BridgeError(str(e), 401 if isinstance(e, LoginRejected) else 502)
+        self.api, self.api_saved = client, False
+        self.credentials.clear()
+        if data.get("remember"):
+            try:
+                self.api_saved = self.credentials.save(user, password)
+            except OSError as e:
+                self.log(f"Die Anmeldung konnte nicht gespeichert werden: {e}", "warn")
+        self.log("Für die API angemeldet ✓", "ok")
+        return {"ok": True, "saved": self.api_saved}
+
+    def api_logout(self):
+        if self.busy:
+            raise BridgeError("Es läuft gerade ein Vorgang – bitte warten.", 409)
+        self.credentials.clear()
+        self.api, self.api_saved = None, False
+        return {"ok": True}
+
+    def _api_info(self):
+        user = self.api.user if self.api else ""
+        name, at, domain = user.partition("@")
+        return {"host": urlparse(self.api_url).hostname, "logged_in": bool(self.api),
+                "user": f"{name[:2]}…{at}{domain}" if user else "",
+                "saved": self.api_saved, "can_save": self.credentials.can_save}
 
     # ---------------------------------------------------------------- API-Funktionen
     def info(self):
@@ -1790,6 +2448,7 @@ class Bridge:
                 "fields": [{"key": f.key, "label": f.label, "file": f.file, "follows": f.follows,
                             "only_if_present": f.only_if_present} for f in IMAGE_FIELDS],
                 "exts": list(IMAGE_EXTS),
+                "api": self._api_info(), "playwright": playwright_available(),
                 "chrome": {"found": bool(exe), "path": exe or "", "custom": self.settings.get("chrome", "")},
                 "dirs": {"app": str(APP_DIR), "screens": str(SCREENSHOT_DIR), "log": str(LOG_FILE),
                          "batch": str(self.batch_dir) if self.batch_dir else ""},
@@ -1840,40 +2499,33 @@ class Bridge:
         if not groups:
             raise BridgeError("Keine Offer-IDs oder keine Bilder im Auftrag.")
         dry = bool(data.get("dry_run"))
-        self._begin("run")
-        try:
-            self._ensure_worker()
-        except Exception:
-            with self.lock:
-                self.busy, self.job = False, None
-            raise
+        via = str(data.get("via") or "chrome")
+        worker = self._start("run", via)
         with self.lock:
             self.dry, self.results, self.summary, self.batch_dir = dry, [], None, folder
             self.progress = {"value": 0, "max": sum(len(g["ids"]) for g in groups)}
-            self.status = {"text": "Auftrag gestartet – Chrome wird vorbereitet …", "level": "info"}
+            self.status = {"text": "Auftrag gestartet – " + ("Anmeldung an der API …" if via == "api"
+                                                             else "Chrome wird vorbereitet …"), "level": "info"}
             meta = data.get("meta") or {}
             self._add("start", "Auftrag aus dem Banner-Set-Generator"
-                      + (f" – Projekt „{meta.get('project')}“" if meta.get("project") else ""), "head")
-        self.worker.submit("batch", groups=groups, dry_run=dry)
+                      + (f" – Projekt „{meta.get('project')}“" if meta.get("project") else "")
+                      + (" – direkt über die API" if via == "api" else " – über Chrome"), "head")
+        worker.submit("batch", groups=groups, dry_run=dry)
         return {"ok": True, "offers": sum(len(g["ids"]) for g in groups), "groups": len(groups)}
 
     def login(self, data):
         first = parse_ids(str(data.get("first_id") or ""))
-        self._begin("login")
-        try:
-            self._ensure_worker()
-        except Exception:
-            with self.lock:
-                self.busy, self.job = False, None
-            raise
+        via = str(data.get("via") or "chrome")
+        worker = self._start("login", via)
         with self.lock:
-            self.status = {"text": "Chrome wird geöffnet …", "level": "info"}
-        self.worker.submit("login", first_id=first[0] if first else None)
+            self.status = {"text": "Anmeldung wird geprüft …" if via == "api" else "Chrome wird geöffnet …",
+                           "level": "info"}
+        worker.submit("login", first_id=first[0] if first else None)
         return {"ok": True}
 
     def stop(self):
-        if self.worker and self.busy:
-            self.worker.stop_event.set()
+        if self.active and self.busy:
+            self.active.stop_event.set()
             self.log("Stopp angefordert – ein laufendes Offer wird noch sauber abgeschlossen.", "warn")
         return {"ok": True}
 
@@ -1891,12 +2543,17 @@ class Bridge:
         open_folder(Path(path))
         return {"ok": True, "path": str(path)}
 
+    def close_workers(self):
+        """Beenden: ein laufendes Offer wird noch abgeschlossen (höchstens 15 s warten)."""
+        for w in (self.api_worker, self.worker):
+            if w and w.is_alive():
+                w.shutdown()
+                w.join(timeout=15)
+
     def shutdown(self):
         def later():
             time.sleep(0.3)
-            if self.worker and self.worker.is_alive():
-                self.worker.shutdown()
-                self.worker.join(timeout=15)
+            self.close_workers()
             if self.httpd:
                 self.httpd.shutdown()
         threading.Thread(target=later, daemon=True).start()
@@ -1961,6 +2618,7 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 raw = self._body()
                 data = json.loads(raw.decode("utf-8")) if raw else {}
                 routes = {"/api/run": lambda: b.run(data), "/api/login": lambda: b.login(data),
+                          "/api/api-login": lambda: b.api_login(data), "/api/api-logout": b.api_logout,
                           "/api/stop": b.stop, "/api/chrome": lambda: b.set_chrome(data),
                           "/api/open": lambda: b.open_dir(data), "/api/shutdown": b.shutdown}
                 if u.path in routes:
@@ -2055,22 +2713,21 @@ def run_server(args):
     if bridge_running(args.port):
         print(f"Der Bildtausch-Dienst läuft bereits (http://127.0.0.1:{args.port}).")
         return
-    if not playwright_available():
+    if not playwright_available() and Credentials(CREDENTIALS_FILE).load() is None:
+        # Nur der Weg über Chrome braucht Playwright – der Dienst startet auch ohne.
         if tk is None:
-            print("Für die Browser-Steuerung wird das Python-Paket „playwright“ benötigt: pip install playwright")
-            return
-        r = tk.Tk()
-        r.withdraw()
-        ok = ensure_playwright(r)
-        r.destroy()
-        if not ok:
-            return
+            print("Hinweis: Für den Weg über Chrome fehlt das Python-Paket „playwright“ (pip install playwright).")
+        else:
+            r = tk.Tk()
+            r.withdraw()
+            ensure_playwright(r)
+            r.destroy()
     try:
         register_protocol(Path(__file__).resolve())
     except Exception:
         pass
     bridge = Bridge(args.base_url, headless=args.headless, profile_dir=Path(args.profile),
-                    chrome_path=args.chrome, port=args.port)
+                    chrome_path=args.chrome, port=args.port, api_url=args.api_url, files_url=args.files_url)
     try:
         httpd = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), BridgeHandler)
     except OSError as e:
@@ -2087,9 +2744,7 @@ def run_server(args):
     except KeyboardInterrupt:
         pass
     finally:
-        if bridge.worker and bridge.worker.is_alive():
-            bridge.worker.shutdown()
-            bridge.worker.join(timeout=15)
+        bridge.close_workers()
         bridge.log("Bildtausch-Dienst beendet.")
 
 
@@ -2133,6 +2788,8 @@ def ensure_playwright(root: tk.Tk) -> bool:
 def main():
     ap = argparse.ArgumentParser(description="Offer-Bildtausch für admin.vorteile.net")
     ap.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
+    ap.add_argument("--api-url", default=API_URL, help=argparse.SUPPRESS)
+    ap.add_argument("--files-url", default=FILES_URL, help=argparse.SUPPRESS)
     ap.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--profile", default=str(PROFILE_DIR), help=argparse.SUPPRESS)
     ap.add_argument("--chrome", default=None, help="Pfad zu chrome.exe (nur nötig, falls nicht automatisch gefunden)")
